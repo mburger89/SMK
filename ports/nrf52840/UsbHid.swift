@@ -86,9 +86,12 @@ func kb_usb_task() {
 }
 
 // Send a standard 8-byte boot-keyboard report: [modifier][reserved][6 keys].
-func send_wired_report(_ modifier: UInt8, _ keys: UnsafePointer<UInt8>) {
-    guard tud_hid_n_ready(0) else { return }
-    _ = tud_hid_n_keyboard_report(0, 0, modifier, keys)
+/// `false` when the IN endpoint is busy or TinyUSB refused the report; the
+/// scan loop then offers the then-current report again on the next scan
+/// instead of recording it as sent.
+func send_wired_report(_ modifier: UInt8, _ keys: UnsafePointer<UInt8>) -> Bool {
+    guard tud_hid_n_ready(0) else { return false }
+    return tud_hid_n_keyboard_report(0, 0, modifier, keys)
 }
 
 // TinyUSB's own weak default for this symbol (src/tusb.c) only exists when
@@ -115,9 +118,9 @@ func tusb_time_millis_api() -> UInt32 {
 }
 
 struct UsbHidTransport: HIDTransport {
-    func send(_ report: borrowing HIDReport) {
+    func send(_ report: borrowing HIDReport) -> Bool {
         let modifier = report.modifier
-        report.withKeyBytes { send_wired_report(modifier, $0) }
+        return report.withKeyBytes { send_wired_report(modifier, $0) }
     }
 }
 

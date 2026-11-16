@@ -3,8 +3,10 @@ import Testing
 
 final class RecordingTransport: HIDTransport {
     var sentFirstKeys: [UInt8] = []
-    func send(_ report: borrowing HIDReport) {
+    var accepts = true
+    func send(_ report: borrowing HIDReport) -> Bool {
         sentFirstKeys.append(report.keys[0])
+        return accepts
     }
 }
 
@@ -20,11 +22,11 @@ final class RecordingTransport: HIDTransport {
         let wired = RecordingTransport()
         let router = TransportRouter(ble: ble, wired: wired)
 
-        router.send(report(4), mode: .bluetooth)
+        #expect(router.send(report(4), mode: .bluetooth))
         #expect(ble.sentFirstKeys == [4])
         #expect(wired.sentFirstKeys.isEmpty)
 
-        router.send(report(5), mode: .wired)
+        #expect(router.send(report(5), mode: .wired))
         #expect(ble.sentFirstKeys == [4])
         #expect(wired.sentFirstKeys == [5])
     }
@@ -33,7 +35,15 @@ final class RecordingTransport: HIDTransport {
         let wired = RecordingTransport()
         let router = TransportRouter(ble: nil, wired: wired)
 
-        router.send(report(4), mode: .bluetooth)
+        // No transport selected: nothing to retry, so it reports success.
+        #expect(router.send(report(4), mode: .bluetooth))
         #expect(wired.sentFirstKeys.isEmpty)
+    }
+
+    @Test func busyTransportReportsFailureSoTheCallerRetries() {
+        let wired = RecordingTransport()
+        wired.accepts = false
+        let router = TransportRouter(ble: nil, wired: wired)
+        #expect(!router.send(report(4), mode: .wired))
     }
 }

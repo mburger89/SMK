@@ -132,7 +132,7 @@ func init_wired_link() {
 // CH9350 12-byte frame protocol:
 // [0-1] Header 0x57 0xAB, [2] ID 0x01 (Keyboard), [3-10] 8-byte HID report,
 // [11] Checksum (sum of ID + 8 data bytes, low 8 bits).
-func send_wired_report(_ modifier: UInt8, _ keys: UnsafePointer<UInt8>) {
+func send_wired_report(_ modifier: UInt8, _ keys: UnsafePointer<UInt8>) -> Bool {
     var frame = InlineArray<12, UInt8>(repeating: 0)
     frame[0] = 0x57
     frame[1] = 0xAB
@@ -148,13 +148,15 @@ func send_wired_report(_ modifier: UInt8, _ keys: UnsafePointer<UInt8>) {
     for i in 0..<8 { checksum = checksum &+ hidReport[i] }
     frame[11] = checksum
 
+    // UART TX is fire-and-forget (unchanged): always reported as accepted.
     _ = frame.span.withUnsafeBufferPointer { uart_write_bytes(uartNum1, $0.baseAddress!, 12) }
+    return true
 }
 
 struct Ch9350Transport: HIDTransport {
-    func send(_ report: borrowing HIDReport) {
+    func send(_ report: borrowing HIDReport) -> Bool {
         let modifier = report.modifier
-        report.withKeyBytes { send_wired_report(modifier, $0) }
+        return report.withKeyBytes { send_wired_report(modifier, $0) }
     }
 }
 

@@ -161,8 +161,67 @@ func bleHiddEventCallback(_ handlerArgs: UnsafeMutableRawPointer?, _ base: Unsaf
     }
 }
 
-func send_keyboard_report(_ modifier: UInt8, _ keycodes: UnsafePointer<UInt8>) {
-    guard let dev = hidDev, esp_hidd_dev_connected(dev) else { return }
+// ---------------------------------------------------------------------------
+// GAP listener: connection handle, negotiated parameters, optional fast request
+// ---------------------------------------------------------------------------
+// esp_hidd keeps the NimBLE GAP callback private and its CONNECT event carries
+// no connection handle (esp_hid/src/nimble_hidd.c), so the handle -- needed to
+// ask for different connection parameters, and by anything else that talks to
+// the link -- comes from a separate listener (ble_gap_event_listener_register).
+// Always registered: it records `smkBleConnHandle` (0xFFFF = not connected) and
+// logs the parameters the host actually granted ("BLE conn: itvl=..."). Only the
+// request for a 7.5-15 ms interval with peripheral latency is opt-in
+// (CONFIG_SMK_BLE_FAST_CONN_PARAMS), so a default smk_kbd build keeps whatever
+// the host picks.
+var smkBleConnHandle: UInt16 = 0xFFFF
+
+// Must outlive the registration: NimBLE links it into its listener list.
+private var smkGapListener = ble_gap_event_listener()
+
+private func logBleConn(interval: UInt16, latency: UInt16) {
+    var line = InlineArray<48, UInt8>(repeating: 0)
+    _ = formatBleConnLine(interval: interval, latency: latency, into: &line)
+    line.span.withUnsafeBufferPointer { kb_log(UnsafeRawPointer($0.baseAddress!).assumingMemoryBound(to: CChar.self)) }
+}
+
+private func smkGapListenerCb(_ event: UnsafeMutablePointer<ble_gap_event>?, _ arg: UnsafeMutableRawPointer?) -> Int32 {
+    guard let event = event else { return 0 }
+    switch Int32(event.pointee.type) {
+    case BLE_GAP_EVENT_CONNECT:
+        if event.pointee.connect.status == 0 {
+            smkBleConnHandle = event.pointee.connect.conn_handle
+            #if SMK_BLE_FAST_CONN_PARAMS
+            var params = ble_gap_upd_params()
+            params.itvl_min = smkBleConnItvlMin
+            params.itvl_max = smkBleConnItvlMax
+            params.latency = smkBleConnLatency
+            params.supervision_timeout = smkBleSupervisionTimeout
+            params.min_ce_len = 0
+            params.max_ce_len = 0
+            let rc = ble_gap_update_params(smkBleConnHandle, &params)
+            // BLE_HS_EALREADY: the host already started an update; nothing to do.
+            if rc != 0 && rc != Int32(BLE_HS_EALREADY) { kb_log("BLE conn param request failed") }
+            #endif
+        }
+    case BLE_GAP_EVENT_DISCONNECT:
+        smkBleConnHandle = 0xFFFF
+    case BLE_GAP_EVENT_CONN_UPDATE:
+        if event.pointee.conn_update.status == 0 {
+            var desc = ble_gap_conn_desc()
+            if ble_gap_conn_find(event.pointee.conn_update.conn_handle, &desc) == 0 {
+                logBleConn(interval: desc.conn_itvl, latency: desc.conn_latency)
+            }
+        }
+    default:
+        break
+    }
+    return 0
+}
+
+/// Not connected counts as accepted (deliberate drop, as before); only a
+/// failed `esp_hidd_dev_input_set` asks the caller to retry.
+func send_keyboard_report(_ modifier: UInt8, _ keycodes: UnsafePointer<UInt8>) -> Bool {
+    guard let dev = hidDev, esp_hidd_dev_connected(dev) else { return true }
     var report = InlineArray<8, UInt8>(repeating: 0)
     report[0] = modifier
     // report[1] stays 0 (Reserved byte).
@@ -171,7 +230,7 @@ func send_keyboard_report(_ modifier: UInt8, _ keycodes: UnsafePointer<UInt8>) {
     // buffer pointer: esp_hidd_dev_input_set's real imported signature
     // takes non-const `uint8_t *data`.
     var ms = report.mutableSpan
-    _ = ms.withUnsafeMutableBufferPointer { esp_hidd_dev_input_set(dev, 0, 1, $0.baseAddress!, 8) }
+    return ms.withUnsafeMutableBufferPointer { esp_hidd_dev_input_set(dev, 0, 1, $0.baseAddress!, 8) } == 0
 }
 
 // Reports a 0-100 battery level via the standard BLE Battery Service —
@@ -457,6 +516,10 @@ func init_ble_hid() {
     ble_hs_cfg.sm_our_key_dist = UInt8(BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID)
     ble_hs_cfg.sm_their_key_dist = UInt8(BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID)
 
+    // GAP listener (connection handle / negotiated-parameter log / optional
+    // fast-interval request) -- before the host task runs, so no connect is missed.
+    _ = ble_gap_event_listener_register(&smkGapListener, smkGapListenerCb, nil)
+
     // Enable the NimBLE stack (nimble_port_init() already ran above, before
     // esp_hidd_dev_init()). esp_nimble_enable takes the host task entry
     // point as a bare `void *`.
@@ -465,9 +528,9 @@ func init_ble_hid() {
 }
 
 struct BleHidTransport: HIDTransport {
-    func send(_ report: borrowing HIDReport) {
+    func send(_ report: borrowing HIDReport) -> Bool {
         let modifier = report.modifier
-        report.withKeyBytes { send_keyboard_report(modifier, $0) }
+        return report.withKeyBytes { send_keyboard_report(modifier, $0) }
     }
 }
 

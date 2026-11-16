@@ -95,9 +95,12 @@ uint8_t const desc_configuration[] = {
                           TUSB_DESC_CONFIG_ATT_REMOTE_WAKEUP, 100),
 
     // Keyboard HID: string index, boot protocol, report descriptor len,
-    //               EP In address, EP size, polling interval (ms)
+    //               EP In address, EP size, polling interval (ms).
+    // 1 ms (the full-speed minimum): the host polls every frame, so a report
+    // waits about 0.5 ms on average instead of about 2.5 ms at 5 ms. The raw
+    // HID channel below stays at 5 ms (keymap upload speed is not latency-bound).
     TUD_HID_DESCRIPTOR(ITF_NUM_HID, 0, HID_ITF_PROTOCOL_KEYBOARD,
-                       sizeof(desc_hid_report), EPNUM_HID, CFG_TUD_HID_EP_BUFSIZE, 5),
+                       sizeof(desc_hid_report), EPNUM_HID, CFG_TUD_HID_EP_BUFSIZE, 1),
 
     // Raw HID (keymap upload channel): vendor-defined, IN+OUT.
     TUD_HID_INOUT_DESCRIPTOR(ITF_NUM_RAWHID, 0, HID_ITF_PROTOCOL_NONE,

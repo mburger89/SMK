@@ -12,17 +12,22 @@
 //   - wired, TinyUSB (every ARM port): ports/<port>/UsbHid.swift
 
 protocol HIDTransport {
-    func send(_ report: borrowing HIDReport)
+    /// Returns `true` when the transport accepted the report (or deliberately
+    /// drops it, e.g. not connected), `false` when it was busy and the caller
+    /// should offer the then-current report again next scan. The loop only
+    /// records a report as sent on `true`.
+    func send(_ report: borrowing HIDReport) -> Bool
 }
 
 struct TransportRouter {
     var ble: (any HIDTransport)?
     var wired: (any HIDTransport)?
 
-    func send(_ report: borrowing HIDReport, mode: ConnectionMode) {
+    /// `true` when the selected transport is nil: nothing to retry.
+    func send(_ report: borrowing HIDReport, mode: ConnectionMode) -> Bool {
         switch mode {
-        case .bluetooth: ble?.send(report)
-        case .wired: wired?.send(report)
+        case .bluetooth: return ble?.send(report) ?? true
+        case .wired: return wired?.send(report) ?? true
         }
     }
 }
