@@ -55,6 +55,10 @@ SECTIONS
         *(.text .text.* .gnu.linkonce.t.*)
         *(.glue_7t) *(.glue_7)
         *(.rodata .rodata* .gnu.linkonce.r.*)
+        /* Swift type metadata / value-witness tables land in .data.rel.ro. This is a
+           static link with no dynamic loader, so it is final at link time: keep it in
+           flash instead of letting .data's *(.data*) copy it into RAM. Must precede .data. */
+        *(.data.rel.ro .data.rel.ro.*)
         *(.ARM.extab* .gnu.linkonce.armextab.*)
 
         /* Support C constructors, and C destructors in both user code

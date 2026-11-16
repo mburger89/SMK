@@ -49,6 +49,10 @@ SECTIONS
     *(.text*)
     *(.rodata)
     *(.rodata*)
+    /* Swift type metadata / value-witness tables land in .data.rel.ro. This is a
+       static link with no dynamic loader, so it is final at link time: keep it in
+       flash instead of letting .data's *(.data*) copy it into RAM. Must precede .data. */
+    *(.data.rel.ro .data.rel.ro.*)
     *(.glue_7)
     *(.glue_7t)
     *(.eh_frame)
