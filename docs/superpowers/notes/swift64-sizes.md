@@ -26,14 +26,20 @@ flash = text+data, ram = data+bss (bytes). Cells: flash/ram.
 | phase3 | 703568/578610 | 74728/3636 | 184004/8012 | 70176/3248 | 175012/7628 | 205080/6624 | 316088/13656 | 276028/12460 | 61628/11968 | 63044/5768 | 250588/14796 |
 | 6.4.2-check | 688858/545886 | 74728/3636 | 184004/8012 | 70176/3248 | 175012/7628 | 205080/6624 | 319128/13744 | 279876/12536 | 62632/11976 | 65604/5792 | 253708/14828 |
 | 6.4.2-sdk-2026-11-16 | 688858/545886 | 74728/3636 | 184004/8012 | 70176/3248 | 175012/7628 | 205080/6624 | 319128/13744 | 279876/12536 | 62632/11976 | 65604/5792 | 253708/14828 |
+| phase4-storage | 689480/545982 | 75448/3660 | 184716/8036 | 70752/3272 | 175588/7652 | 205896/6648 | 319592/13848 | 280340/12648 | 63208/12080 | 66052/5896 | 254172/14924 |
+| phase4-transport | 687220/545876 | 75872/3660 | 185492/8036 | 71112/3272 | 176268/7652 | 206672/6648 | 320040/12664 | 149316/7096 | 63436/11288 | 66248/5024 | 254604/13908 |
+| phase4-led | 687976/545876 | 75888/3660 | 185508/8036 | 71128/3272 | 176284/7652 | 207192/6648 | 320040/12664 | 149316/7096 | 63436/11288 | 66248/5024 | 254604/13908 |
+| phase4-own | 687976/545876 | 75888/3660 | 185508/8036 | 71128/3272 | 176284/7652 | 207192/6648 | 320040/12664 | 149316/7096 | 63436/11288 | 66248/5024 | 254604/13908 |
+| 6.4.2-phase4 | 687976/545876 | 75888/3660 | 185508/8036 | 71128/3272 | 176284/7652 | 207192/6648 | 320040/12664 | 149316/7096 | 63436/11288 | 66248/5024 | 254604/13908 |
 
 **2026-11-16, re-baseline.** The `6.4.2-check` and `6.4.2-sdk-2026-11-16` rows were built with Swift 6.4.2 on freshly re-cloned SDKs, now pinned in CLAUDE.md under Prerequisites → "Pinned SDK versions". The repo tree matched `phase3`. Five targets diverged from `phase3`, and none of it is Swift:
 - The Pico family (bundled TinyUSB) is byte-identical, so Swift 6.4.2 codegen didn't change.
 - stm32f4 is +2,560. TinyUSB HEAD (052ae5a) accounts for 1,152 of it versus its 2026-10-29 commit (bcdd5ef): a new `usbd_process_event` / `tud_task_stop` / endpoint-abort path in the device core and dwc2. CMSIS_6 accounts for 0. The rest is unattributed: the pre-reinstall checkouts were never recorded.
 - esp32c6 is about 2 % smaller on a fresh ESP-IDF v6.0.1 install.
 
-The size gate now compares against `6.4.2-sdk-2026-11-16` (`tools/build_all.sh --against` overrides).
-| phase4-storage | 689480/545982 | 75448/3660 | 184716/8036 | 70752/3272 | 175588/7652 | 205896/6648 | 319592/13848 | 280340/12648 | 63208/12080 | 66052/5896 | 254172/14924 |
-| phase4-transport | 687220/545876 | 75872/3660 | 185492/8036 | 71112/3272 | 176268/7652 | 206672/6648 | 320040/12664 | 149316/7096 | 63436/11288 | 66248/5024 | 254604/13908 |
-| phase4-led | 687976/545876 | 75888/3660 | 185508/8036 | 71128/3272 | 176284/7652 | 207192/6648 | 320040/12664 | 149316/7096 | 63436/11288 | 66248/5024 | 254604/13908 |
-| phase4-own | 687976/545876 | 75888/3660 | 185508/8036 | 71128/3272 | 176284/7652 | 207192/6648 | 320040/12664 | 149316/7096 | 63436/11288 | 66248/5024 | 254604/13908 |
+The size gate compared against `6.4.2-sdk-2026-11-16` through Phase 4 (`tools/build_all.sh --against` overrides).
+
+**2026-11-16, Phase 4 (`phase4-storage`, `phase4-transport`, `phase4-led`, `phase4-own` rows).** `KeymapStorage`, `HIDTransport`/`TransportRouter`, `LEDChain` and the `~Copyable` `FlashWriteCriticalSection` landed. `phase4-transport` first failed stm32f4 RAM (+2.9 %); instead of the plan's generic fallback, the cause was fixed at the linker (below), so no generic fallback was needed.
+- **`.data.rel.ro` now stays in flash** on the hand-written ARM linker scripts (and nrf52840 via `ports/nrf52840/linker/data_rel_ro_flash.ld`). RAM against the `6.4.2-sdk-2026-11-16` row: stm32f4 5792 -> 5024, samd21 11976 -> 11288, stm32wb 14828 -> 13908, nrf52840dk 13744 -> 12664. This held even with the new protocol witness tables.
+- **feather_nrf52840 flash 279876 -> 149316.** Nothing references `init_ble_hid()` there any more (`makeBleTransport()` returns nil), so its unreferenced BLE stack is no longer linked.
+- `6.4.2-phase4` is the post-Phase-4 baseline (same tree and numbers as `phase4-own`). The size gate compares against it from now on, so the RAM headroom the linker fix created doesn't hide later growth.

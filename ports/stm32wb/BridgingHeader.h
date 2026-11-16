@@ -37,11 +37,12 @@ int smk_default_mode_is_wired(void);
 void kb_log(const char *msg);
 void vTaskDelay(uint32_t ticks); // shim: pumps USB then delays ~ticks ms
 
-// BLE HID: Sources/smk/Main.swift calls init_ble_hid()/send_keyboard_report()
-// unconditionally regardless of board. platform/ble_hid_wb.c defines the
-// transport bring-up (init_ble_hid); send_keyboard_report is deliberately
-// NOT declared here anymore — it's backed directly in Swift now (the shared
-// ports/common/BleHidGatt.swift, same-module resolution). platform_glue.c
+// BLE HID: ports/common/BleHidGatt.swift's makeBleTransport() calls
+// init_ble_hid(), and its BleHidTransport calls send_keyboard_report().
+// platform/ble_hid_wb.c defines the transport bring-up (init_ble_hid);
+// send_keyboard_report is deliberately NOT declared here anymore — it's
+// backed directly in Swift now (the shared ports/common/BleHidGatt.swift,
+// same-module resolution). platform_glue.c
 // keeps #ifndef SMK_HAS_REAL_BLE_HID_WB stub bodies that CMakeLists.txt's
 // target_compile_definitions now compiles out.
 void init_ble_hid(void);

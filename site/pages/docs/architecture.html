@@ -33,6 +33,6 @@
 <h2>Key Architectural Patterns</h2>
 <p><strong>Matrix scan direction</strong> depends on <code>colsAreDriven</code> in the board's compiled-in payload header (from <code>boards/&lt;name&gt;.json</code>), since different boards wire diodes/strobe direction oppositely — columns strobed and rows sensed on ESP32-C6's smk_kbd board (COL2ROW), rows strobed and columns sensed on RP2040 boards.</p>
 <p><strong>Layer resolution</strong> (<code>LayerEngine.getAction</code>) iterates layers from highest index to 0, skipping inactive layers and transparent keys, returning the first non-transparent action. Layer 0 is always active.</p>
-<p><strong>HID dispatch</strong>: each scan tick builds a <code>HIDReport</code> from all currently pressed key/modifier actions, then sends it via <code>send_keyboard_report</code> (BLE) or <code>send_wired_report</code> (CH9350 UART) depending on the active <code>ConnectionMode</code>.</p>
+<p><strong>HID dispatch</strong>: each scan tick builds a <code>HIDReport</code> from all currently pressed key/modifier actions, then hands it to a <code>TransportRouter</code>, which sends it through the BLE or wired <code>HIDTransport</code> (CH9350 UART on the wired-bridge board, TinyUSB elsewhere) depending on the active <code>ConnectionMode</code>.</p>
 
 <a class="back-link" href="index.html">← Back to Docs</a>

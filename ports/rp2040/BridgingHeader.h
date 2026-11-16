@@ -31,9 +31,9 @@
 // see that file's own #if SMK_ENABLE_BLE split; ports/rp2040/
 // BleHidKbdUart.swift for smk_kbd_rp2040's own CYW43439-over-UART
 // transport). No C prototypes needed here for
-// init_ble_hid/send_keyboard_report on any RP2040 board; Main.swift's own
-// `#if !SMK_TARGET_RP2040` guards keep it from redeclaring them as
-// @_extern for a same-module conflict.
+// init_ble_hid/send_keyboard_report on any RP2040 board: they are called
+// same-module from makeBleTransport()/BleHidTransport
+// (ports/common/BleHidGatt.swift), never from Main.swift.
 
 // Board/connection-mode config, logging, and the cooperative delay shim are
 // now plain Swift — see ports/rp2040/PlatformConfig.swift. No C prototypes
