@@ -161,8 +161,13 @@ func app_main_swift() {
         if cfg.rowPins.contains(ledPin) || cfg.colPins.contains(ledPin) {
             kb_log("RGB backlight disabled: SMK_RGB_GPIO collides with a matrix pin")
         } else {
-            rgb = RGBLighting(gpioNum: ledPin, rowCount: cfg.rowPins.count, colCount: cfg.colPins.count)
-            kb_log("RGB backlight enabled")
+            // makeLEDChain never returns nil today: neither driver's init
+            // reports failure (a failed RMT init just leaves it not-ready,
+            // and every later call is a no-op), so "enabled" is logged as before.
+            if let chain = makeLEDChain(gpio: ledPin, count: cfg.rowPins.count * cfg.colPins.count) {
+                rgb = RGBLighting(chain: chain, rowCount: cfg.rowPins.count, colCount: cfg.colPins.count)
+                kb_log("RGB backlight enabled")
+            }
         }
     }
     #endif

@@ -327,3 +327,21 @@ func led_strip_clear() {
     for i in 0..<(numLeds * 3) { pixels[i] = 0 }
     led_strip_refresh()
 }
+
+// LEDChain conformer over the free led_strip_* functions and the file-private
+// globals above (which stay as they are).
+struct RMTLEDChain: LEDChain {
+    var count: Int { Int(numLeds) }
+    mutating func setPixel(_ index: Int, r: UInt8, g: UInt8, b: UInt8) {
+        led_strip_set_pixel(Int32(index), r, g, b)
+    }
+    mutating func flush() { led_strip_refresh() }
+    mutating func clear() { led_strip_clear() }
+}
+
+// Neither driver's init reports failure (a failed init leaves `ready` false
+// and every later call is a no-op), so this never returns nil.
+func makeLEDChain(gpio: Int32, count: Int) -> (any LEDChain)? {
+    led_strip_driver_init(gpio, Int32(count))
+    return RMTLEDChain()
+}
