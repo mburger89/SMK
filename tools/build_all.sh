@@ -50,7 +50,9 @@ build_one() {
   case $t in
     esp32c6)
       ( . "$HOME/.espressif/v6.0.1/esp-idf/export.sh" >/dev/null
-        idf.py -B "$d" -DIDF_TARGET=esp32c6 build ) >"$d.log" 2>&1 ;;
+        # SDKCONFIG inside the build dir: the gate must not read (or be fooled by) a stale,
+        # git-ignored root ./sdkconfig, which would make sdkconfig.defaults edits inert.
+        idf.py -B "$d" -DIDF_TARGET=esp32c6 -DSDKCONFIG="$PWD/$d/sdkconfig" build ) >"$d.log" 2>&1 ;;
     pico|pico_w|pico2|pico2_w|smk_kbd_rp2040)
       local pb=$t; [ "$t" = smk_kbd_rp2040 ] && pb=pico
       { cmake -G Ninja -S ports/rp2040 -B "$d" -DPICO_BOARD=$pb -DSMK_TARGET_BOARD=$t "${GCC[@]}" && ninja -C "$d"; } >"$d.log" 2>&1 ;;
