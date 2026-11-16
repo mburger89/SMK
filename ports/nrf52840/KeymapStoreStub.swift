@@ -10,29 +10,33 @@
 // nrfxlib snapshot's sdc_soc.h has none) rather than assuming raw NVMC
 // access or a specific historical SDC function name still works.
 //
-// USB HID is wired up, so smk_keymap_begin_write/write_chunk/commit ARE
+// USB HID is wired up, so StubKeymapStorage.beginWrite/writeChunk/commit ARE
 // reachable from a real host via Sources/SMKCore/KeymapProtocol.swift's
 // dispatch — they're not dead code. They just unconditionally fail
-// (return -1), same as smk_keymap_load: any keymap upload attempted
+// (return -1), same as load(into:): any keymap upload attempted
 // against this board today will be accepted over USB but silently fail
 // to persist.
 
-func smk_keymap_load(_ buf: UnsafeMutablePointer<UInt8>, _ bufSize: UInt32) -> Int32 {
-    -1 // no stored keymap
+struct StubKeymapStorage: KeymapStorage {
+    func load(into buf: inout MutableSpan<UInt8>) -> Int? {
+        nil // no stored keymap
+    }
+
+    func erase() {
+        // no-op: nothing is ever stored yet
+    }
+
+    func beginWrite(totalLength: UInt16) -> Int32 {
+        -1
+    }
+
+    func writeChunk(offset: UInt16, _ data: Span<UInt8>) -> Int32 {
+        -1
+    }
+
+    func commit(crc32: UInt32) -> Int32 {
+        -1
+    }
 }
 
-func smk_keymap_erase() {
-    // no-op: nothing is ever stored yet
-}
-
-func smk_keymap_begin_write(_ totalLen: UInt16) -> Int32 {
-    -1
-}
-
-func smk_keymap_write_chunk(_ offset: UInt16, _ data: Span<UInt8>) -> Int32 {
-    -1
-}
-
-func smk_keymap_commit(_ crc32: UInt32) -> Int32 {
-    -1
-}
+let platformKeymapStorage: any KeymapStorage = StubKeymapStorage()

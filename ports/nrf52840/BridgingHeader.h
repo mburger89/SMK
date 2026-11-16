@@ -52,8 +52,7 @@ void vTaskDelay(uint32_t ticks); // shim: pumps USB then delays ~ticks ms
 // Runtime keymap store (ports/nrf52840/KeymapStoreStub.swift, build-only
 // no-op stub — see that file's header comment) and its BLE/USB dispatch
 // (Sources/SMKCore/KeymapProtocol.swift) are implemented directly in Swift
-// for this target. No C prototypes here for smk_keymap_load/erase/
-// begin_write/write_chunk/commit/dispatch_packet: these are Swift-owned
+// for this target. No C prototypes here for smk_keymap_dispatch_packet: these are Swift-owned
 // (dispatch_packet via `@c`), called from C
 // (usb_descriptors.c's smk_keymap_usb_service), not the other way around —
 // a stale C prototype here would be redundant with, and could shadow, the

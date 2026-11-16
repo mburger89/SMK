@@ -215,7 +215,7 @@ func app_main_swift() {
         vTaskDelay(1)
     }
     if resetHeld {
-        smk_keymap_erase()
+        platformKeymapStorage.erase()
         kb_log("Factory reset: stored keymap erased, using compiled default")
     }
 
@@ -230,24 +230,22 @@ func app_main_swift() {
     let keymapBufSize = 4096
     var keymapBuf = [UInt8](repeating: 0, count: keymapBufSize)
     var loadedFromStore = false
-    // Declared outside the `if !resetHeld` block: smk_keymap_load's return
+    // Declared outside the `if !resetHeld` block: load(into:)'s return
     // is also the exact payload byte count `loadKeymap(_:)`'s span below
     // needs, not just a load/no-load flag.
-    var storedLen: Int32 = -1
+    var storedLen: Int?
     if !resetHeld {
-        storedLen = keymapBuf.withUnsafeMutableBufferPointer { ptr -> Int32 in
-            guard let base = ptr.baseAddress else { return -1 }
-            return smk_keymap_load(base, UInt32(ptr.count))
-        }
-        if storedLen >= 0 {
+        var span = keymapBuf.mutableSpan
+        storedLen = platformKeymapStorage.load(into: &span)
+        if storedLen != nil {
             loadedFromStore = true
         }
     }
 
     if loadedFromStore {
-        // smk_keymap_load already ran smkKeymapFrameValidate (magic,
+        // load(into:) already ran smkKeymapFrameValidate (magic,
         // frameVersion == 2, length, CRC32) before returning a
-        // non-negative length, so what's sitting in keymapBuf is a
+        // non-nil length, so what's sitting in keymapBuf is a
         // validated version-2 binary payload -- decode it as one, not as
         // a JSON C string (the two used to be the same null-terminated
         // buffer by coincidence; they have not been since the frame
@@ -256,7 +254,7 @@ func app_main_swift() {
         // decodeKeymapPayload refuses trailing bytes by design, so a span
         // longer than the actual payload makes it reject good data instead
         // of accepting garbage.
-        engine.loadKeymap(keymapBuf.span.extracting(0..<Int(storedLen)))
+        engine.loadKeymap(keymapBuf.span.extracting(0..<storedLen!))
         if engine.keymaps.isEmpty {
             kb_log("Stored keymap invalid, falling back to compiled default")
             loadCompiledDefaultKeymap(into: &engine)

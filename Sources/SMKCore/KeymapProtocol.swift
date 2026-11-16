@@ -16,28 +16,18 @@ let smkKeymapOpCaps: UInt8 = 0x05
 let smkKeymapStatusOk: UInt8 = 0x00
 let smkKeymapStatusErr: UInt8 = 0x01
 
-// Real storage backends are all same-module Swift now: ESP32-C6
-// (Sources/smk/KeymapStoreNVS.swift, Task 5), RP2040
-// (ports/rp2040/KeymapStoreFlash.swift, Task 6), and nRF52840
-// (ports/nrf52840/KeymapStoreStub.swift, Task 7) each flat-compile their
-// definitions of smk_keymap_begin_write/write_chunk/commit/erase/load
-// alongside this file into one swiftc invocation per target, so no
-// `@_extern(c, ...)` declaration is needed here for any of them — declaring
-// one here as well as a real Swift definition in one of those files would
-// be a same-module redeclaration conflict.
-//
-// smk_keymap_erase is declared/defined separately in each of those same
-// per-target files (used there for the factory-reset-on-boot path in
-// Sources/smk/Main.swift); this file just reuses that same-module
-// definition.
+// Real storage backends are same-module Swift conformers of KeymapStorage
+// (NVSKeymapStorage in Sources/smk/KeymapStoreNVS.swift, FlashKeymapStorage
+// in ports/rp2040/KeymapStoreFlash.swift, StubKeymapStorage in the other
+// ports' KeymapStoreStub.swift); each flat-compiles alongside this file and
+// exports `platformKeymapStorage`.
 
-// Testable core of the dispatch logic. The five storage/capacity operations
-// are injected rather than called directly so host tests can substitute
-// fakes instead of linking against the real (still-C-backed) NVS/flash
-// storage functions declared above. This also makes the opcode/length-
+// Testable core of the dispatch logic. Storage is injected as an
+// `any KeymapStorage` so host tests can substitute a fake instead of the
+// real NVS/flash store. This also makes the opcode/length-
 // validation branching itself observable in isolation — e.g. a CHUNK packet
 // with chunk_len > smkKeymapPacketLen - 4 short-circuits to result = -1
-// without ever invoking `writeChunk`.
+// without ever invoking `writeChunk(offset:_:)`.
 //
 // `packet` and `response` are spans over the transport's fixed
 // smkKeymapPacketLen-byte buffers; `writeChunk` gets a span of exactly the
@@ -50,10 +40,7 @@ let smkKeymapStatusErr: UInt8 = 0x01
 func smkKeymapDispatchPacket(
     _ packet: Span<UInt8>,
     _ response: inout MutableSpan<UInt8>,
-    beginWrite: (UInt16) -> Int32,
-    writeChunk: (UInt16, Span<UInt8>) -> Int32,
-    commit: (UInt32) -> Int32,
-    erase: () -> Void,
+    storage: any KeymapStorage,
     caps: () -> (macroBytes: UInt16, macroSlots: UInt8, keymapMaxLen: UInt16)
 ) {
     for i in 0..<smkKeymapPacketLen { response[i] = 0 }
@@ -63,20 +50,20 @@ func smkKeymapDispatchPacket(
     switch opcode {
     case smkKeymapOpBegin:
         let totalLen = UInt16(packet[1]) | (UInt16(packet[2]) << 8)
-        result = beginWrite(totalLen)
+        result = storage.beginWrite(totalLength: totalLen)
     case smkKeymapOpChunk:
         let offset = UInt16(packet[1]) | (UInt16(packet[2]) << 8)
         let chunkLen = packet[3]
         if Int(chunkLen) > smkKeymapPacketLen - 4 {
             result = -1
         } else {
-            result = writeChunk(offset, packet.extracting(4..<4 + Int(chunkLen)))
+            result = storage.writeChunk(offset: offset, packet.extracting(4..<4 + Int(chunkLen)))
         }
     case smkKeymapOpCommit:
         let crc32 = UInt32(packet[1]) | (UInt32(packet[2]) << 8) | (UInt32(packet[3]) << 16) | (UInt32(packet[4]) << 24)
-        result = commit(crc32)
+        result = storage.commit(crc32: crc32)
     case smkKeymapOpErase:
-        erase()
+        storage.erase()
         result = 0
     case smkKeymapOpCaps:
         let (macroBytes, macroSlots, keymapMaxLen) = caps()
@@ -143,10 +130,7 @@ func smk_keymap_dispatch_packet(_ packet: UnsafePointer<UInt8>, _ response: Unsa
     var out = UnsafeMutableBufferPointer(start: response, count: smkKeymapPacketLen).mutableSpan
     smkKeymapDispatchPacket(
         UnsafeBufferPointer(start: packet, count: smkKeymapPacketLen).span, &out,
-        beginWrite: smk_keymap_begin_write,
-        writeChunk: smk_keymap_write_chunk,
-        commit: smk_keymap_commit,
-        erase: smk_keymap_erase,
+        storage: platformKeymapStorage,
         caps: smkKeymapRealCaps
     )
 }

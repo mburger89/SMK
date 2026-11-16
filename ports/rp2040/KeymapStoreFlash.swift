@@ -85,48 +85,52 @@ private func flashFramePointer() -> UnsafePointer<UInt8> {
     UnsafePointer<UInt8>(bitPattern: UInt(xipBase) + UInt(flashOffset()))!
 }
 
-func smk_keymap_load(_ buf: UnsafeMutablePointer<UInt8>, _ bufSize: UInt32) -> Int32 {
-    let frame = UnsafeBufferPointer(start: flashFramePointer(), count: smkKeymapFrameLen).span
-    guard let payloadLen = smkKeymapFrameValidate(frame) else { return -1 }
-    guard payloadLen + 1 <= Int(bufSize) else { return -1 }
-    for i in 0..<payloadLen { buf[i] = frame[11 + i] }
-    return Int32(payloadLen)
+struct FlashKeymapStorage: KeymapStorage {
+    func load(into buf: inout MutableSpan<UInt8>) -> Int? {
+        let frame = UnsafeBufferPointer(start: flashFramePointer(), count: smkKeymapFrameLen).span
+        guard let payloadLen = smkKeymapFrameValidate(frame) else { return nil }
+        guard payloadLen + 1 <= buf.count else { return nil }
+        for i in 0..<payloadLen { buf[i] = frame[11 + i] }
+        return payloadLen
+    }
+
+    func erase() {
+        let offset = flashOffset()
+        let ints = smk_save_and_disable_interrupts()
+        flash_range_erase(offset, flashSectorSize)
+        smk_restore_interrupts(ints)
+    }
+
+    func beginWrite(totalLength totalLen: UInt16) -> Int32 {
+        guard Int(totalLen) <= smkKeymapMaxLen else { return -1 }
+        stageTotalLen = totalLen
+        for i in 0..<stage.count { stage[i] = 0 }
+        return 0
+    }
+
+    func writeChunk(offset: UInt16, _ data: Span<UInt8>) -> Int32 {
+        guard Int(offset) + data.count <= Int(stageTotalLen) else { return -1 }
+        for i in 0..<data.count { stage[11 + Int(offset) + i] = data[i] }
+        return 0
+    }
+
+    func commit(crc32: UInt32) -> Int32 {
+        guard smkCrc32(stage.span.extracting(11..<11 + Int(stageTotalLen))) == crc32 else { return -1 }
+
+        var header = stage.mutableSpan
+        smkKeymapFrameWriteHeader(&header, payloadLen: Int(stageTotalLen), crc32: crc32)
+
+        // flash_range_program requires a length that's a multiple of
+        // FLASH_PAGE_SIZE; stage is already zero-padded past the real data.
+        let programLen = ((11 + Int(stageTotalLen) + flashPageSize - 1) / flashPageSize) * flashPageSize
+
+        let offset = flashOffset()
+        let ints = smk_save_and_disable_interrupts()
+        flash_range_erase(offset, flashSectorSize)
+        stage.withUnsafeBufferPointer { flash_range_program(offset, $0.baseAddress!, programLen) }
+        smk_restore_interrupts(ints)
+        return 0
+    }
 }
 
-func smk_keymap_erase() {
-    let offset = flashOffset()
-    let ints = smk_save_and_disable_interrupts()
-    flash_range_erase(offset, flashSectorSize)
-    smk_restore_interrupts(ints)
-}
-
-func smk_keymap_begin_write(_ totalLen: UInt16) -> Int32 {
-    guard Int(totalLen) <= smkKeymapMaxLen else { return -1 }
-    stageTotalLen = totalLen
-    for i in 0..<stage.count { stage[i] = 0 }
-    return 0
-}
-
-func smk_keymap_write_chunk(_ offset: UInt16, _ data: Span<UInt8>) -> Int32 {
-    guard Int(offset) + data.count <= Int(stageTotalLen) else { return -1 }
-    for i in 0..<data.count { stage[11 + Int(offset) + i] = data[i] }
-    return 0
-}
-
-func smk_keymap_commit(_ crc32: UInt32) -> Int32 {
-    guard smkCrc32(stage.span.extracting(11..<11 + Int(stageTotalLen))) == crc32 else { return -1 }
-
-    var header = stage.mutableSpan
-    smkKeymapFrameWriteHeader(&header, payloadLen: Int(stageTotalLen), crc32: crc32)
-
-    // flash_range_program requires a length that's a multiple of
-    // FLASH_PAGE_SIZE; stage is already zero-padded past the real data.
-    let programLen = ((11 + Int(stageTotalLen) + flashPageSize - 1) / flashPageSize) * flashPageSize
-
-    let offset = flashOffset()
-    let ints = smk_save_and_disable_interrupts()
-    flash_range_erase(offset, flashSectorSize)
-    stage.withUnsafeBufferPointer { flash_range_program(offset, $0.baseAddress!, programLen) }
-    smk_restore_interrupts(ints)
-    return 0
-}
+let platformKeymapStorage: any KeymapStorage = FlashKeymapStorage()

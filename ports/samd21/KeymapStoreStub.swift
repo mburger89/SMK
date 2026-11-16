@@ -4,22 +4,26 @@
 // "nothing stored" placeholder, NOT a real implementation. Mirrors
 // ports/nrf52840/KeymapStoreStub.swift exactly.
 
-func smk_keymap_load(_ buf: UnsafeMutablePointer<UInt8>, _ bufSize: UInt32) -> Int32 {
-    -1 // no stored keymap
+struct StubKeymapStorage: KeymapStorage {
+    func load(into buf: inout MutableSpan<UInt8>) -> Int? {
+        nil // no stored keymap
+    }
+
+    func erase() {
+        // no-op: nothing is ever stored yet
+    }
+
+    func beginWrite(totalLength: UInt16) -> Int32 {
+        -1
+    }
+
+    func writeChunk(offset: UInt16, _ data: Span<UInt8>) -> Int32 {
+        -1
+    }
+
+    func commit(crc32: UInt32) -> Int32 {
+        -1
+    }
 }
 
-func smk_keymap_erase() {
-    // no-op: nothing is ever stored yet
-}
-
-func smk_keymap_begin_write(_ totalLen: UInt16) -> Int32 {
-    -1
-}
-
-func smk_keymap_write_chunk(_ offset: UInt16, _ data: Span<UInt8>) -> Int32 {
-    -1
-}
-
-func smk_keymap_commit(_ crc32: UInt32) -> Int32 {
-    -1
-}
+let platformKeymapStorage: any KeymapStorage = StubKeymapStorage()

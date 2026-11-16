@@ -33,3 +33,4 @@ flash = text+data, ram = data+bss (bytes). Cells: flash/ram.
 - esp32c6 is about 2 % smaller on a fresh ESP-IDF v6.0.1 install.
 
 The size gate now compares against `6.4.2-sdk-2026-11-16` (`tools/build_all.sh --against` overrides).
+| phase4-storage | 689480/545982 | 75448/3660 | 184716/8036 | 70752/3272 | 175588/7652 | 205896/6648 | 319592/13848 | 280340/12648 | 63208/12080 | 66052/5896 | 254172/14924 |
