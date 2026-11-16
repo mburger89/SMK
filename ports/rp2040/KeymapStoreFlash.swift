@@ -85,6 +85,25 @@ private func flashFramePointer() -> UnsafePointer<UInt8> {
     UnsafePointer<UInt8>(bitPattern: UInt(xipBase) + UInt(flashOffset()))!
 }
 
+// Interrupts-disabled window around flash erase/program (XIP is unavailable
+// while the flash is being written). Non-copyable so the saved IRQ state can
+// be restored exactly once. Callers end it explicitly with `end()` right
+// after the last flash call (the restore runs in deinit), rather than relying
+// on end-of-scope timing relative to whatever follows.
+struct FlashWriteCriticalSection: ~Copyable {
+    private let saved: UInt32
+
+    init() { saved = smk_save_and_disable_interrupts() }
+
+    // Consumes the section: `self` is destroyed when this empty body ends,
+    // which runs deinit (the restore) before the caller continues. (An
+    // explicit `discard self` is rejected by Embedded Swift 6.4.2 outside
+    // @export(interface)/@frozen types.)
+    consuming func end() {}
+
+    deinit { smk_restore_interrupts(saved) }
+}
+
 struct FlashKeymapStorage: KeymapStorage {
     func load(into buf: inout MutableSpan<UInt8>) -> Int? {
         let frame = UnsafeBufferPointer(start: flashFramePointer(), count: smkKeymapFrameLen).span
@@ -96,9 +115,9 @@ struct FlashKeymapStorage: KeymapStorage {
 
     func erase() {
         let offset = flashOffset()
-        let ints = smk_save_and_disable_interrupts()
+        let cs = FlashWriteCriticalSection()
         flash_range_erase(offset, flashSectorSize)
-        smk_restore_interrupts(ints)
+        cs.end()
     }
 
     func beginWrite(totalLength totalLen: UInt16) -> Int32 {
@@ -125,10 +144,10 @@ struct FlashKeymapStorage: KeymapStorage {
         let programLen = ((11 + Int(stageTotalLen) + flashPageSize - 1) / flashPageSize) * flashPageSize
 
         let offset = flashOffset()
-        let ints = smk_save_and_disable_interrupts()
+        let cs = FlashWriteCriticalSection()
         flash_range_erase(offset, flashSectorSize)
         stage.withUnsafeBufferPointer { flash_range_program(offset, $0.baseAddress!, programLen) }
-        smk_restore_interrupts(ints)
+        cs.end()
         return 0
     }
 }
