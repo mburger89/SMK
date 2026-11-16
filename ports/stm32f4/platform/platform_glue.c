@@ -51,17 +51,6 @@ void vTaskDelay(uint32_t ticks) {
 int smk_has_wired_bridge(void) { return 1; }
 int smk_default_mode_is_wired(void) { return 1; }
 
-// --- BLE HID stub (out of scope this pass, see the design spec's Future Work) ---
-// Sources/smk/Main.swift calls these unconditionally regardless of board.
-void init_ble_hid(void) {
-    // Stub — BLE is a future STM32WB cycle, not this one.
-}
-
-void send_keyboard_report(uint8_t modifier, const uint8_t *keycodes) {
-    (void)modifier;
-    (void)keycodes;
-}
-
 // --- Entry point -----------------------------------------------------------
 int main(void) {
     smk_clock_init(); // RCC/PLL bring-up before anything else (Task 2)

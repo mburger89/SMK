@@ -150,3 +150,18 @@ func send_wired_report(_ modifier: UInt8, _ keys: UnsafePointer<UInt8>) {
 
     _ = frame.span.withUnsafeBufferPointer { uart_write_bytes(uartNum1, $0.baseAddress!, 12) }
 }
+
+struct Ch9350Transport: HIDTransport {
+    func send(_ report: borrowing HIDReport) {
+        let modifier = report.modifier
+        report.withKeyBytes { send_wired_report(modifier, $0) }
+    }
+}
+
+// nil unless the board has the CH9350 bridge: the smk_kbd board's UART1 RX
+// pin (GPIO20) is also a matrix column, so claiming it would break scanning.
+func makeWiredTransport() -> (any HIDTransport)? {
+    guard smk_has_wired_bridge() != 0 else { return nil }
+    init_wired_link()
+    return Ch9350Transport()
+}

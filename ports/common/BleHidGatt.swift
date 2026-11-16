@@ -291,3 +291,20 @@ func send_keyboard_report(_ modifier: UInt8, _ keys: UnsafePointer<UInt8>) {
         _ = hids_device_request_can_send_now_event(conHandle)
     }
 }
+
+struct BleHidTransport: HIDTransport {
+    func send(_ report: borrowing HIDReport) {
+        let modifier = report.modifier
+        report.withKeyBytes { send_keyboard_report(modifier, $0) }
+    }
+}
+
+func makeBleTransport() -> (any HIDTransport)? {
+    // Feather nRF52840 bring-up: USB HID only, BLE init deliberately skipped.
+    #if SMK_BOARD_FEATHER_NRF52840
+    return nil
+    #else
+    init_ble_hid()
+    return BleHidTransport()
+    #endif
+}

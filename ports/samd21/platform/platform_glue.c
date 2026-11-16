@@ -147,17 +147,6 @@ void vTaskDelay(uint32_t ticks) {
 int smk_has_wired_bridge(void) { return 1; }
 int smk_default_mode_is_wired(void) { return 1; }
 
-// --- BLE HID stubs (permanently out of scope — no radio on a XIAO M0) ------
-// Sources/smk/Main.swift calls these unconditionally regardless of board.
-void init_ble_hid(void) {
-    // Stub — this chip has no radio.
-}
-
-void send_keyboard_report(uint8_t modifier, const uint8_t *keycodes) {
-    (void)modifier;
-    (void)keycodes;
-}
-
 // --- Entry point -----------------------------------------------------------
 extern int smk_debug_probe(void); // TEMPORARY (UsbHid.swift)
 

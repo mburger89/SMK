@@ -31,13 +31,6 @@ int smk_default_mode_is_wired(void);
 void kb_log(const char *msg);
 void vTaskDelay(uint32_t ticks); // shim: pumps USB then delays ~ticks ms
 
-// BLE HID is out of scope for this pass (see the design spec's Future
-// Work) — Sources/smk/Main.swift calls init_ble_hid()/send_keyboard_report()
-// unconditionally regardless of board, so platform_glue.c provides no-op
-// stubs for both (see that file).
-void init_ble_hid(void);
-void send_keyboard_report(uint8_t modifier, const uint8_t *keycodes);
-
 // Runtime keymap store (ports/stm32f4/KeymapStoreStub.swift, build-only
 // no-op stub — no flash layout designed yet, same status as
 // ports/nrf52840/KeymapStoreStub.swift) is implemented directly in Swift,

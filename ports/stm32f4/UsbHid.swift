@@ -101,3 +101,18 @@ func tusb_time_millis_api() -> UInt32 {
     s_millisCounter &+= 1
     return s_millisCounter
 }
+
+struct UsbHidTransport: HIDTransport {
+    func send(_ report: borrowing HIDReport) {
+        let modifier = report.modifier
+        report.withKeyBytes { send_wired_report(modifier, $0) }
+    }
+}
+
+func makeWiredTransport() -> (any HIDTransport)? {
+    init_wired_link()
+    return UsbHidTransport()
+}
+
+// No radio on this board: no BLE transport.
+func makeBleTransport() -> (any HIDTransport)? { nil }

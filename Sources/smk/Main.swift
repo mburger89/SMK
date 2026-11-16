@@ -1,24 +1,25 @@
 // The Swift Programming Language
 // https://docs.swift.org/swift-book
 
-// Platform functions the shared scan loop calls — init_ble_hid,
-// send_keyboard_report, vTaskDelay, kb_log, smk_has_wired_bridge,
-// smk_default_mode_is_wired — need no declaration in this file. On each
-// target they are either a same-module Swift definition (ESP32-C6:
-// BleHelper.swift/SmkConfig.swift; RP2040:
-// BleHidPicoW.swift/BleHidKbdUart.swift/PlatformConfig.swift; nRF52840 and
-// STM32WB: ports/common/BleHidGatt.swift for send_keyboard_report), or a C
-// function whose prototype the target's bridging header already imports:
-// vTaskDelay via FreeRTOS on ESP32-C6 (Sources/smk/Bridging.h), and the
-// platform_glue.c / ble_hid_wb.c / BleHidSdc.swift-backed ones via
+// Platform functions the shared scan loop calls -- vTaskDelay, kb_log,
+// smk_default_mode_is_wired, and the per-target HID transport factories
+// makeBleTransport()/makeWiredTransport() -- need no declaration in this
+// file. On each target they are either a same-module Swift definition
+// (ESP32-C6: BleHelper.swift/WiredHidUart.swift/SmkConfig.swift; RP2040:
+// BleHidPicoW.swift/ports/common/BleHidGatt.swift/UsbHid.swift/
+// PlatformConfig.swift; the other ARM ports: UsbHid.swift, plus
+// ports/common/BleHidGatt.swift on nRF52840 and STM32WB), or a C function
+// whose prototype the target's bridging header already imports: vTaskDelay
+// via FreeRTOS on ESP32-C6 (Sources/smk/Bridging.h), and the
+// platform_glue.c / BleHidSdc.swift-backed ones via
 // ports/{nrf52840,samd21,stm32f4,stm32wb}/BridgingHeader.h. A redundant
 // @_extern(c, ...) here would only shadow the imported prototype, and a
 // same-module Swift definition can't coexist with one at all ("invalid
 // redeclaration").
 //
-// init_wired_link/send_wired_report: every board backs these natively in
-// Swift, same-module resolution — ESP32-C6 via WiredHidUart.swift, each
-// ARM port via its own UsbHid.swift.
+// The factories return `any HIDTransport` (Sources/SMKCore/HIDTransport.swift);
+// the loop sends reports through a TransportRouter and never calls
+// send_keyboard_report/send_wired_report directly.
 
 // RGB backlight config (smk_has_rgb_backlight/smk_rgb_gpio) — both boards
 // that compile RGBLighting.swift in (ESP32-C6 via -DSMK_RGB_AVAILABLE in
@@ -166,15 +167,12 @@ func app_main_swift() {
     }
     #endif
 
-    // Initialize BLE Link. Skipped on the Feather nRF52840 Express bring-up
-    // board: this pass's scope is USB HID enumeration only (see CLAUDE.md's
-    // Feather nRF52840 Express section) — the BLE code itself is identical
-    // to the nrf52840dk build (not board-gated at the platform_glue.c/
-    // BleHidSdc.swift level), so it stays linked in but dormant here rather
-    // than needing a separate build configuration.
-    #if !SMK_BOARD_FEATHER_NRF52840
-    init_ble_hid()
-    #endif
+    // Initialize BLE Link. makeBleTransport() runs the board's BLE init, and
+    // returns nil on boards with no BLE -- including the Feather nRF52840
+    // bring-up board, whose scope is USB HID enumeration only (see
+    // CLAUDE.md's Feather nRF52840 Express section): it never calls
+    // init_ble_hid().
+    let ble = makeBleTransport()
 
     // Battery-level reporting (smk_kbd board / ESP32-C6 only — see
     // BatteryMonitor.swift). RP2040/nRF52840 have no VBAT ADC divider
@@ -184,14 +182,14 @@ func app_main_swift() {
     initBatteryMonitor()
     #endif
 
-    // Initialize Wired Link — only if this board actually has the CH9350
-    // bridge (Kconfig SMK_HAS_WIRED_BRIDGE / RP2040 hardcoded true). The
-    // smk_kbd board doesn't: its UART1 RX pin (GPIO20) is also a
-    // matrix column, so claiming it for UART here would break scanning.
-    let hasWiredBridge = smk_has_wired_bridge() != 0
-    if hasWiredBridge {
-        init_wired_link()
-    }
+    // Initialize Wired Link — nil unless this board actually has a wired
+    // link (the CH9350 bridge per Kconfig SMK_HAS_WIRED_BRIDGE on ESP32-C6;
+    // native USB everywhere else). The smk_kbd board doesn't have the
+    // bridge: its UART1 RX pin (GPIO20) is also a matrix column, so
+    // claiming it for UART would break scanning.
+    let wired = makeWiredTransport()
+    let hasWiredBridge = wired != nil
+    let router = TransportRouter(ble: ble, wired: wired)
 
     var currentMode: ConnectionMode = (hasWiredBridge && smk_default_mode_is_wired() != 0) ? .wired : .bluetooth
     kb_log(currentMode == .wired ? "Default connection mode: WIRED" : "Default connection mode: BLUETOOTH")
@@ -361,13 +359,7 @@ func app_main_swift() {
         // iPhone: thousands of identical notify procedures), wasting
         // airtime and battery on every target.
         if report != lastSentReport || currentMode != lastSentMode {
-            report.withKeyBytes { base in
-                if currentMode == .bluetooth {
-                    send_keyboard_report(report.modifier, base)
-                } else {
-                    send_wired_report(report.modifier, base)
-                }
-            }
+            router.send(report, mode: currentMode)
             lastSentReport = report
             lastSentMode = currentMode
         }

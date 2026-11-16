@@ -59,3 +59,15 @@ func send_wired_report(_ modifier: UInt8, _ keys: UnsafePointer<UInt8>) {
     guard tud_hid_n_ready(0) else { return }
     _ = tud_hid_n_keyboard_report(0, 0, modifier, keys)
 }
+
+struct UsbHidTransport: HIDTransport {
+    func send(_ report: borrowing HIDReport) {
+        let modifier = report.modifier
+        report.withKeyBytes { send_wired_report(modifier, $0) }
+    }
+}
+
+func makeWiredTransport() -> (any HIDTransport)? {
+    init_wired_link()
+    return UsbHidTransport()
+}

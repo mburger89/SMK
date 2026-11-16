@@ -463,3 +463,15 @@ func init_ble_hid() {
     let hostTask: @convention(c) (UnsafeMutableRawPointer?) -> Void = ble_hid_host_task
     _ = esp_nimble_enable(unsafeBitCast(hostTask, to: UnsafeMutableRawPointer.self))
 }
+
+struct BleHidTransport: HIDTransport {
+    func send(_ report: borrowing HIDReport) {
+        let modifier = report.modifier
+        report.withKeyBytes { send_keyboard_report(modifier, $0) }
+    }
+}
+
+func makeBleTransport() -> (any HIDTransport)? {
+    init_ble_hid()
+    return BleHidTransport()
+}
