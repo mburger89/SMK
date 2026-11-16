@@ -429,3 +429,42 @@ private func runToCompletion(_ player: inout MacroPlayer, applying engine: inout
     #expect(player.isActive == false)
     #expect(engine.isLayerActive(2) == false)
 }
+
+// MARK: - tickMs
+
+@Test func macroTicksTakesATickLength() {
+    #expect(macroTicks(forMs: 30, tickMs: 1) == 30)
+    #expect(macroTicks(forMs: 0, tickMs: 1) == 0)
+    #expect(macroTicks(forMs: 5, tickMs: 10) == 1)
+    #expect(macroTicks(forMs: 11, tickMs: 10) == 2)
+}
+
+/// Ticks during which the first key slot is held down, plus total ticks.
+private func run(_ steps: [MacroStep], tickMs: Int) -> (held: Int, total: Int) {
+    var p = MacroPlayer(tickMs: tickMs)
+    p.start(MacroDefinition(id: 0, steps: steps))
+    var held = 0, total = 0
+    while true {
+        let out = p.tick()
+        if out == .finished() || total > 2000 { break }
+        if case .report(let r, _) = out, r.keys[0] != 0 { held += 1 }
+        total += 1
+    }
+    return (held, total)
+}
+
+@Test func oneMsTickDelayRunsExactMilliseconds() {
+    #expect(run([.delay(ms: 30)], tickMs: 1).total == 30)
+}
+
+@Test func oneMsTickKeystrokeHoldsAreExactButNeverUnderTenMs() {
+    let a = KeyCode.a.rawValue
+    #expect(run([.keystroke(mods: 0, key: a, holdMs: 1)], tickMs: 1).held == 10)
+    #expect(run([.keystroke(mods: 0, key: a, holdMs: 0)], tickMs: 1).held == 10)
+    #expect(run([.keystroke(mods: 0, key: a, holdMs: 15)], tickMs: 1).held == 15)
+    #expect(run([.keystroke(mods: 0, key: a, holdMs: 15)], tickMs: 10).held == 2)
+}
+
+@Test func oneMsTickTextCharacterHoldIsAtLeastTenMs() {
+    #expect(run([.text("a", msPerChar: 1)], tickMs: 1).held == 10)
+}

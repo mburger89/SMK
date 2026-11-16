@@ -19,6 +19,12 @@ struct KeyBitset: Equatable {
         }
     }
 
+    /// True when any position is set.
+    var any: Bool {
+        for w in 0..<8 where words[w] != 0 { return true }
+        return false
+    }
+
     // Hand-written: InlineArray isn't Equatable, so this can't be synthesized.
     static func == (lhs: KeyBitset, rhs: KeyBitset) -> Bool {
         for w in 0..<8 where lhs.words[w] != rhs.words[w] { return false }
