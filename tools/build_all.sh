@@ -10,10 +10,15 @@ NOTES=docs/superpowers/notes/swift64-sizes.md
 ALL=(esp32c6 pico pico_w pico2 pico2_w smk_kbd_rp2040 nrf52840dk feather_nrf52840 samd21 stm32f4 stm32wb)
 TARGETS=("${ALL[@]}")
 LABEL="$(git rev-parse --short HEAD)"; BASELINE=""; CHECK_POLLS=0; SYMBASE=0
+# Row the +2 % size check compares against. Re-baselined 2026-11-16 on the
+# SDK commits pinned in CLAUDE.md (Prerequisites → "Pinned SDK versions"):
+# the October 6.4-baseline row was measured on unrecorded SDK checkouts.
+AGAINST="6.4.2-sdk-2026-11-16"
 while [ $# -gt 0 ]; do
   case "$1" in
     --baseline) BASELINE="$2"; LABEL="$2"; shift 2 ;;
     --label) LABEL="$2"; shift 2 ;;
+    --against) AGAINST="$2"; shift 2 ;;
     --only) IFS=, read -r -a TARGETS <<< "$2"; shift 2 ;;
     --check-polls) CHECK_POLLS=1; shift ;;
     --symbols-baseline) SYMBASE=1; shift ;;
@@ -162,8 +167,8 @@ done
 echo "$row" >> "$NOTES"
 
 if [ -z "$BASELINE" ]; then
-  base=$(grep '^| 6.4-baseline |' "$NOTES" | head -1 || true)
-  if [ -z "$base" ]; then echo "FAIL no 6.4-baseline row yet"; fail=1; else
+  base=$(grep "^| $AGAINST |" "$NOTES" | head -1 || true)
+  if [ -z "$base" ]; then echo "FAIL no '$AGAINST' row in $NOTES"; fail=1; else
     for i in "${!TARGETS[@]}"; do
       t=${TARGETS[$i]}; f=${FLASH[$i]}; r=${RAM[$i]}; [ "$f" = FAIL ] && continue
       col=0; for j in "${!ALL[@]}"; do [ "${ALL[$j]}" = "$t" ] && col=$((j + 3)); done

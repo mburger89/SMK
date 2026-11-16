@@ -89,8 +89,14 @@ function(_smk_build_mmio_plugin out_plugin)
     if(NOT EXISTS "${_plugin}" OR NOT _have_stamp STREQUAL _want_stamp)
         message(STATUS "Building swift-mmio macro plugin (Swift ${SMK_SWIFT_VERSION}) into ${_scratch} — takes a few minutes, once per toolchain...")
         string(TIMESTAMP _t0 "%s")
+        # The plugin is a HOST tool. Inside an ESP-IDF configure, CC/CXX/ASM
+        # point at riscv32-esp-elf-gcc, and SwiftPM would compile
+        # swift-syntax's C shims with it (fails on -fobjc-arc/-target). This
+        # only bites when esp32c6 is the first build to need the plugin, e.g.
+        # on a fresh machine. Clear them so SwiftPM uses the host clang.
         execute_process(
-            COMMAND "${_tc_bin}/swift" build -c release --build-system native
+            COMMAND "${CMAKE_COMMAND}" -E env --unset=CC --unset=CXX --unset=ASM
+                    "${_tc_bin}/swift" build -c release --build-system native
                     --product MMIOMacros
                     --package-path "${SMK_MMIO_DIR}"
                     --scratch-path "${_scratch}"

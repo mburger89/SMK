@@ -24,3 +24,12 @@ flash = text+data, ram = data+bss (bytes). Cells: flash/ram.
 | phase3-frame | 704760/574338 | 74728/3636 | 184108/8000 | 70176/3248 | 175116/7616 | 205200/6612 | 316472/13400 | 276348/12196 | 61628/11968 | 63044/5768 | 250828/14788 |
 | phase3-buffers | 703568/578610 | 74728/3636 | 184004/8012 | 70176/3248 | 175012/7628 | 205080/6624 | 316088/13656 | 276028/12460 | 61628/11968 | 63044/5768 | 250588/14796 |
 | phase3 | 703568/578610 | 74728/3636 | 184004/8012 | 70176/3248 | 175012/7628 | 205080/6624 | 316088/13656 | 276028/12460 | 61628/11968 | 63044/5768 | 250588/14796 |
+| 6.4.2-check | 688858/545886 | 74728/3636 | 184004/8012 | 70176/3248 | 175012/7628 | 205080/6624 | 319128/13744 | 279876/12536 | 62632/11976 | 65604/5792 | 253708/14828 |
+| 6.4.2-sdk-2026-11-16 | 688858/545886 | 74728/3636 | 184004/8012 | 70176/3248 | 175012/7628 | 205080/6624 | 319128/13744 | 279876/12536 | 62632/11976 | 65604/5792 | 253708/14828 |
+
+**2026-11-16, re-baseline.** The `6.4.2-check` and `6.4.2-sdk-2026-11-16` rows were built with Swift 6.4.2 on freshly re-cloned SDKs, now pinned in CLAUDE.md under Prerequisites → "Pinned SDK versions". The repo tree matched `phase3`. Five targets diverged from `phase3`, and none of it is Swift:
+- The Pico family (bundled TinyUSB) is byte-identical, so Swift 6.4.2 codegen didn't change.
+- stm32f4 is +2,560. TinyUSB HEAD (052ae5a) accounts for 1,152 of it versus its 2026-10-29 commit (bcdd5ef): a new `usbd_process_event` / `tud_task_stop` / endpoint-abort path in the device core and dwc2. CMSIS_6 accounts for 0. The rest is unattributed: the pre-reinstall checkouts were never recorded.
+- esp32c6 is about 2 % smaller on a fresh ESP-IDF v6.0.1 install.
+
+The size gate now compares against `6.4.2-sdk-2026-11-16` (`tools/build_all.sh --against` overrides).

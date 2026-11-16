@@ -25,7 +25,27 @@ SMK (Swift Matrix Keyboard) is keyboard firmware written in **Embedded Swift** t
 ## Prerequisites
 
 ### All targets
-- **swift-mmio submodule** (pinned at 0.1.1, `third_party/swift-mmio`): `git submodule update --init third_party/swift-mmio`. Its `@Register` macros run from a host plugin (`MMIOMacros-tool`) that `cmake/SwiftMMIO.cmake` builds on the first configure into the gitignored `.build_mmio_plugin/<swift version>/` cache — expect a one-time ~10-13 minute pause (it builds swift-syntax); every build dir after that reuses it.
+- **swift-mmio submodule** (pinned at 0.1.1, `third_party/swift-mmio`): `git submodule update --init third_party/swift-mmio`. Its `@Register` macros run from a host plugin (`MMIOMacros-tool`) that `cmake/SwiftMMIO.cmake` builds on the first configure into the gitignored `.build_mmio_plugin/<swift version>/` cache — expect a one-time ~10-13 minute pause (it builds swift-syntax); every build dir after that reuses it. The plugin build clears `CC`/`CXX`/`ASM` first, because inside an ESP-IDF configure they point at `riscv32-esp-elf-gcc`, and SwiftPM would build swift-syntax's host C code with it. That used to break any fresh machine whose first build was esp32c6.
+
+### Pinned SDK versions (the size gate's baseline depends on these)
+`tools/build_all.sh` checks every target against the `6.4.2-sdk-2026-11-16` row of `docs/superpowers/notes/swift64-sizes.md`, which was recorded on exactly these checkouts with Swift 6.4.2. Newer SDKs change firmware size on their own: TinyUSB's HEAD as of 2026-11-15 alone added 1,152 bytes to stm32f4 compared with its 2026-10-29 commit. A different checkout makes the +2 % check measure upstream drift instead of this repo's code. To move to newer SDKs, update this table and record a new baseline (`tools/build_all.sh --baseline <label>`, then point `AGAINST` in the script, or `--against <label>`, at it). The October `6.4-baseline` row was measured on SDK versions nobody recorded and is kept only as history.
+
+| SDK | Path | Version / commit |
+|---|---|---|
+| ESP-IDF | `~/.espressif/v6.0.1/esp-idf` | `v6.0.1` (8c19b156); toolchain `riscv32-esp-elf` esp-15.2.0_20251204 |
+| pico-sdk | `~/pico-sdk` | `2.2.0` (a1438dff), submodules initialized |
+| TinyUSB | `~/tinyusb` | `052ae5ad8039263d274ad9ae3b140fbac6a08262`, plus `tools/get_deps.py samd2x_l2x` |
+| CMSIS_6 | `~/CMSIS_6` | `69b5aa343e618b74ffb40ca2b13f73a0cda7ab76` |
+| cmsis-device-f4 | `~/cmsis-device-f4` | `9192c7b9df75a142f2027ab266601fe061fc00b3` |
+| cmsis-device-wb | `~/cmsis-device-wb` | `v1.12.4` (05abd6a7) |
+| BTstack | `~/btstack` | `9edb5d82ea6ec4466a393415d65030929330acdf` |
+| STM32CubeWB | `~/STM32CubeWB` | `v1.24.0` (7c5aa7dc) |
+| sdk-nrfxlib | `~/sdk-nrfxlib` | `d5d9df6636e6cd3b149562c7234211c6cc505dcc` |
+| nRF5 SDK | `~/nRF5_SDK` | 17.1.0 (`nrf5_sdk_17.1.0_ddde560.zip`) |
+| ARM GCC | `/opt/homebrew/opt/arm-gcc-bin@14` | 14.3.Rel1 |
+| Swift | `~/Library/Developer/Toolchains/swift-6.4.2-RELEASE.xctoolchain` | 6.4.2-RELEASE |
+
+To pin a git checkout: `git -C <path> fetch --depth 1 origin <commit> && git -C <path> checkout <commit>`.
 
 ### ESP32-C6
 - **ESP-IDF v6.0.1** installed via the standard installer (`~/.espressif/v6.0.1/esp-idf`) and sourced via `. ~/.espressif/v6.0.1/esp-idf/export.sh` — the real export script; a top-level `~/export-esp-idf.sh` (as a personal alias/symlink to the above) also works if you've set one up, but isn't created by ESP-IDF's installer itself
@@ -109,11 +129,12 @@ Produces `build_samd21/smk_samd21.uf2`. Flash by double-tapping the XIAO M0's re
 tools/build_all.sh --label <name>            # all 11 targets + host tests + size check
 tools/build_all.sh --only pico,stm32f4       # subset (comma-separated target names)
 tools/build_all.sh --check-polls             # also disassembly-check tools/poll_functions.txt
-tools/build_all.sh --baseline 6.4-baseline   # record a baseline row (no size check)
+tools/build_all.sh --baseline <label>        # record a baseline row (no size check)
+tools/build_all.sh --against <label>         # size-check against a row other than the default
 tools/build_all.sh --symbols-baseline        # also copy exported symbols to docs/superpowers/notes/symbols-<t>.txt
 ```
 
-Clean-builds each of the 11 gate targets (`esp32c6, pico, pico_w, pico2, pico2_w, smk_kbd_rp2040, nrf52840dk, feather_nrf52840, samd21, stm32f4, stm32wb`) into `build_gate/<target>` (gitignored; never touches your own `build*/` dirs), runs `SMK_HOST_TESTS_ONLY=1 swift test`, records each target's exported symbols to `build_gate/<target>/symbols.txt`, and appends a `flash/ram` row (flash = text+data, ram = data+bss) to `docs/superpowers/notes/swift64-sizes.md`. Without `--baseline` it fails any target more than **+2 %** over the `6.4-baseline` row. Exits non-zero on any build, test, size or poll failure; per-target logs are `build_gate/<target>.log`. A full run takes a long time — run it in the background and read its output.
+Clean-builds each of the 11 gate targets (`esp32c6, pico, pico_w, pico2, pico2_w, smk_kbd_rp2040, nrf52840dk, feather_nrf52840, samd21, stm32f4, stm32wb`) into `build_gate/<target>` (gitignored; never touches your own `build*/` dirs), runs `SMK_HOST_TESTS_ONLY=1 swift test`, records each target's exported symbols to `build_gate/<target>/symbols.txt`, and appends a `flash/ram` row (flash = text+data, ram = data+bss) to `docs/superpowers/notes/swift64-sizes.md`. Without `--baseline` it fails any target more than **+2 %** over the `6.4.2-sdk-2026-11-16` row (override with `--against <label>`). That row is only meaningful on the pinned SDK versions under Prerequisites. Exits non-zero on any build, test, size or poll failure; per-target logs are `build_gate/<target>.log`. A full run takes a long time — run it in the background and read its output.
 
 ## Architecture
 
