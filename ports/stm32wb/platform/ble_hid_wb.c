@@ -203,27 +203,15 @@ PLACE_IN_SECTION("MB_MEM2") ALIGN(4) static uint8_t        HciAclDataBuffer[size
 // btstack_config.h sets HAVE_EMBEDDED_TIME_MS, so btstack_run_loop_embedded.c
 // calls hal_time_ms() for "now" and for every timer deadline.
 //
-// Unlike ports/nrf52840/platform/ble_hid_sdc.c (which has no usable timer at
-// all yet and fakes this with a per-call counter), this port CAN provide a
-// real millisecond clock cheaply: SYSCLK is already fully configured by
-// ports/stm32wb/ClockInit.swift (HSE 32MHz direct, no PLL) before
-// app_main_swift() runs, so a plain Cortex-M SysTick at SYSCLK/1000 is a
-// genuine 1ms tick. SystemCoreClockUpdate() (cmsis-device-wb's
-// Source/Templates/system_stm32wbxx.c) recomputes SystemCoreClock from the
-// live RCC registers, so this does not hardcode an assumption about what
-// ClockInit.swift chose.
-//
-// This matters more than it might look: BTstack's HCI init state machine
-// uses real timeouts (btstack_config.h's HCI_RESET_RESEND_TIMEOUT_MS), and a
-// fake counter makes those elapse in "N loop iterations" instead of "N ms".
-static volatile uint32_t s_systick_ms = 0;
-
-void SysTick_Handler(void) {
-    s_systick_ms++;
-}
+// The 1 ms clock is the shared SysTick clock (ports/common/SysTickClock.swift:
+// smk_systick_start() runs from main(), SysTick_Handler counts), which is also
+// what paces the scan loop. BTstack's HCI init state machine uses real
+// timeouts (btstack_config.h's HCI_RESET_RESEND_TIMEOUT_MS), so it needs a
+// genuine millisecond clock rather than a per-call counter.
+extern uint32_t smk_now_ms(void);
 
 uint32_t hal_time_ms(void) {
-    return s_systick_ms;
+    return smk_now_ms();
 }
 
 void hal_cpu_disable_irqs(void) {
@@ -237,7 +225,7 @@ void hal_cpu_enable_irqs(void) {
 void hal_cpu_enable_irqs_and_sleep(void) {
     // Deliberately no WFE/WFI, same call as ble_hid_sdc.c made: this
     // project's main loop is cooperative busy-polling throughout
-    // (platform_glue.c's vTaskDelay is a nop-loop, not a real sleep), and
+    // (platform_glue.c's smk_platform_poll is a spin on the SysTick clock, not a real sleep), and
     // with no hardware in hand there is nothing to confirm a real sleep
     // wakes back up correctly. Costs power, cannot hang.
     __enable_irq();
@@ -659,20 +647,13 @@ void init_ble_hid(void) {
     // Clocks CPU2's radio needs, before anything can release CPU2.
     smk_enable_lse_and_rf_wakeup_clock();
 
-    // Real 1ms time base for BTstack's run loop / HCI timeouts. Placed here
-    // rather than in ClockInit.swift because nothing before BLE needed it
-    // (the scan loop's pacing is platform_glue.c's calibration-free busy
-    // loop).
-    SystemCoreClockUpdate();
-    SysTick_Config(SystemCoreClock / 1000U);
-
     // BTstack's memory pools are all NULL until this runs — same Critical #3
     // finding documented in ble_hid_sdc.c.
     btstack_memory_init();
 
     // Must precede hci_init(): hci.c registers timers and data sources
     // against whatever run loop is installed. Pumped once per scan tick from
-    // platform_glue.c's vTaskDelay via smk_ble_poll() below.
+    // platform_glue.c's smk_platform_poll via smk_ble_poll() below.
     btstack_run_loop_init(btstack_run_loop_embedded_get_instance());
 
     hci_init(&transport, NULL);
@@ -684,7 +665,7 @@ void init_ble_hid(void) {
     smk_ble_hid_gatt_setup();
 }
 
-// Called every scan tick from platform_glue.c's vTaskDelay. One call drives
+// Called every scan tick from platform_glue.c's smk_platform_poll. One call drives
 // the whole BLE side: the embedded run loop's execute_once() fires due
 // timers and then polls registered data sources, which is what invokes
 // transport_process() above (shci_user_evt_proc, the CPU2-ready transition

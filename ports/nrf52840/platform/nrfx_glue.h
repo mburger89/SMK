@@ -22,7 +22,7 @@
 // either SDK alternative above. IRQ macros are real (NVIC_*), not stubs;
 // only the critical-section pair is a no-op, which is fine for now — this
 // build has no RTOS/interrupt-driven concurrency yet (see
-// platform_glue.c's vTaskDelay comment), same build-only caveat already
+// platform_glue.c's smk_platform_poll comment), same build-only caveat already
 // flagged for VBUS/clock init generally (see CMakeLists.txt's note on
 // dcd_nrf5x.c, and the design doc's Task 8 follow-up).
 //

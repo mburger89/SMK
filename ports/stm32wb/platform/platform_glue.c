@@ -4,13 +4,12 @@
 // Embedded-Swift linker stubs.
 //
 // This is a build-only pass — no hardware bring-up beyond Tasks 1-3 has
-// happened yet. kb_log and vTaskDelay below are placeholders, same status
+// happened yet. kb_log below is a placeholder, same status
 // as ports/stm32f4/platform/platform_glue.c's:
 //   - kb_log: no-op. Real firmware should route this to a UART once one is
 //     selected during hardware bring-up.
-//   - vTaskDelay: busy-loop only (still pumps kb_usb_task() each tick, same
-//     as F4). Real timing should come from a hardware timer once one is set
-//     up — not done in this pass.
+//   - pacing is no longer here: smk_platform_poll below only pumps USB/BLE;
+//     the scan period is ports/common/ScanIdle.swift on the SysTick clock.
 //
 // posix_memalign/_init are needed even for the Task 1 smoke test, not just
 // the full app — see this file's own Task 1 version for the full story
@@ -19,6 +18,7 @@
 #include <stdint.h>
 
 extern void smk_clock_init(void); // RCC/HSE/HSI48/CRS bring-up (Task 2, ports/stm32wb/ClockInit.swift)
+extern void smk_systick_start(void); // SysTick 1 ms clock (ports/common/SysTickClock.swift)
 extern void app_main_swift(void); // shared entry point (Sources/smk/Main.swift)
 extern void kb_usb_task(void);    // pumps TinyUSB (Task 5, ports/stm32wb/UsbHid.swift)
 
@@ -37,19 +37,17 @@ void kb_log(const char *msg) {
     (void)msg;
 }
 
-// --- Cooperative delay shim ----------------------------------------------
-// The shared scan loop calls vTaskDelay(1) once per tick. Placeholder
-// busy-loop only (no calibrated timer yet) — real timing should use a
-// hardware timer once hardware bring-up starts.
-void vTaskDelay(uint32_t ticks) {
+// --- Cooperative poll ------------------------------------------------------
+// Called once per scan by smk_scan_idle() (ports/common/ScanIdle.swift), which
+// then spins until the real 1 ms scan period (SysTick clock,
+// ports/common/SysTickClock.swift) has elapsed. This used to be vTaskDelay(),
+// an uncalibrated busy loop; pacing now lives in the Swift pacer. Only the
+// cooperative service calls remain here.
+void smk_platform_poll(void) {
     kb_usb_task();
 #ifdef SMK_HAS_REAL_BLE_HID_WB
     smk_ble_poll();
 #endif
-    if (ticks == 0) ticks = 1;
-    for (volatile uint32_t i = 0; i < ticks * 100000u; i++) {
-        __asm__ volatile("nop");
-    }
 }
 
 // --- Connection-mode config ------------------------------------------------
@@ -83,6 +81,7 @@ void send_keyboard_report(uint8_t modifier, uint8_t *keycodes) {
 // --- Entry point -----------------------------------------------------------
 int main(void) {
     smk_clock_init(); // RCC/HSE/HSI48/CRS bring-up before anything else (Task 2)
+    smk_systick_start(); // real clock for the scan pacer and BTstack; needs the final CPU clock
     app_main_swift();  // never returns (infinite scan loop)
     return 0;
 }

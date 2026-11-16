@@ -83,4 +83,39 @@ menu "SMK Keyboard Configuration"
             instead. Change this to match wherever you actually wired the
             chain's data line.
 
+    config SMK_FAST_SCAN
+        bool "Scan the key matrix at 1 ms with eager-press debounce"
+        default n
+        help
+            Default (off): the scan loop runs every 10 ms with the symmetric
+            5-sample debounce, exactly as before (press-to-report about
+            45 ms). On: 1 ms scan period, a press is reported on the 2nd
+            agreeing sample (about 1.5 ms), release still needs 5 samples,
+            plus a 5 ms per-key bounce lockout. Needs CONFIG_FREERTOS_HZ=1000
+            (set in sdkconfig.defaults); the firmware logs a warning and falls
+            back to a 10 ms scan if a stale sdkconfig still says 100.
+            Not yet verified on real hardware: confirm no doubled or phantom
+            letters before leaving it on.
+
+    config SMK_BLE_FAST_CONN_PARAMS
+        bool "Ask the BLE host for a 7.5-15 ms connection interval"
+        default n
+        help
+            After connecting, request interval 7.5-15 ms, peripheral latency 4
+            and a 5 s supervision timeout. The host may grant less or ignore
+            it (iOS keeps its own choice); the granted values are always
+            logged as "BLE conn: itvl=...". Off: the host's own choice stands.
+            Not yet verified on real hardware (idle current, first keystroke
+            after idle).
+
+    config SMK_LATENCY_TRACE
+        bool "Log scan period and press-to-send latency"
+        default n
+        help
+            Compiles in firmware self-timing: once per second while no key is
+            down (and after a press), logs scan-period min/avg/max, late scans,
+            and press latency A (scan start to report handed to the transport)
+            and B (first raw contact to the same point), in microseconds.
+            Output goes through kb_log (the serial console on ESP32-C6).
+
 endmenu

@@ -7,10 +7,8 @@
 //   - hal_cpu_* / hal_time_ms: BTstack's embedded run-loop HAL.
 //     hal_cpu_disable_irqs/enable_irqs are CMSIS `asm volatile` intrinsics
 //     (__disable_irq/__enable_irq) with no linkable symbol. hal_time_ms is
-//     kept adjacent to them: still a monotonic per-call counter, NOT a real
-//     millisecond clock, until a real RTC-backed clock replaces it — a
-//     known, deliberate limitation of this build-only pass (BTstack's
-//     timeouts elapse in "N calls" rather than "N ms").
+//     kept adjacent to them: it returns the shared SysTick millisecond clock
+//     (ports/common/SysTickClock.swift).
 //
 //   - smk_sdc_rand_poll: NRF_RNG register polling — hardware-register
 //     accesses that are naturally volatile in C, feeding LE Secure
@@ -50,11 +48,12 @@ void smk_sdc_rand_poll(uint8_t *p_buff, uint8_t length) {
 
 // --- BTstack run loop HAL ----------------------------------------------------
 
-static uint32_t s_hal_time_ms_counter = 0;
+// Real milliseconds from the shared SysTick clock (ports/common/SysTickClock.swift),
+// started from main(); BTstack's timeouts now elapse in real time.
+extern uint32_t smk_now_ms(void);
 
 uint32_t hal_time_ms(void) {
-    s_hal_time_ms_counter++;
-    return s_hal_time_ms_counter;
+    return smk_now_ms();
 }
 
 void hal_cpu_disable_irqs(void) {

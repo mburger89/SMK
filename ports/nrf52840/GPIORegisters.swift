@@ -78,7 +78,7 @@ let gpio = GPIORegisters(address: GPIORegisters.base)
 // core clock is not configurable). The vendored MDK's system_nrf52.c
 // (compiled in via ports/nrf52840/CMakeLists.txt) records the same value as
 // SystemCoreClock = __SYSTEM_CLOCK_64M.
-private let smkSettleCpuMHz: UInt32 = 64
+let smkCpuMHz: UInt32 = 64
 
 // Each iteration is a volatile load plus a decrement and a taken backward
 // branch, so it takes at least 2 cycles (in practice more: the bus access
@@ -90,7 +90,7 @@ private let smkSettleCpuMHz: UInt32 = 64
 // --check-polls can find (scan() must call it; its loop must survive).
 @inline(never)
 func smkSettleDelay() {
-    var remaining = smkMatrixSettleMicros * smkSettleCpuMHz / 2
+    var remaining = smkMatrixSettleMicros * smkCpuMHz / 2
     while remaining != 0 {
         _ = gpio.input
         remaining &-= 1

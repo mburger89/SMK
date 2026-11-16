@@ -42,7 +42,7 @@ func init_wired_link() {
 // @c, not a plain function: at the point this task lands,
 // ports/rp2040/platform/platform_glue.c is still C and calls this directly
 // via its own `extern void kb_usb_task(void);` — a real Swift/C boundary
-// crossing. Once Task 3 ports platform_glue.c's vTaskDelay to Swift, this
+// crossing. Once Task 3 ports platform_glue.c's smk_platform_poll to Swift, this
 // becomes reachable as a same-module call too, but the @c attribute is
 // harmless to leave in place (it just also exposes the C-linkage symbol,
 // unused from C at that point) — Task 3 does not need to (and should not)

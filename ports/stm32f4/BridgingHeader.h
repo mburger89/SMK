@@ -29,7 +29,7 @@ int smk_default_mode_is_wired(void);
 
 // Logging + cooperative delay (platform_glue.c)
 void kb_log(const char *msg);
-void vTaskDelay(uint32_t ticks); // shim: pumps USB then delays ~ticks ms
+void smk_platform_poll(void); // one cooperative service pass per scan (USB, and BLE where present); pacing is smk_scan_idle() in Swift
 
 // Runtime keymap store (ports/stm32f4/KeymapStoreStub.swift, build-only
 // no-op stub — no flash layout designed yet, same status as

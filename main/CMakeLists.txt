@@ -19,6 +19,9 @@ set(swift_srcs
     "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/SMKCore/KeymapFrame.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/SMKCore/KeymapStorage.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/SMKCore/HIDTransport.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/SMKCore/ScanTiming.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/SMKCore/ReportQueue.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/SMKCore/LatencyTrace.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/SMKCore/LEDChain.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/SMKCore/KeymapProtocol.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/SMKCore/LedPixelBuffer.swift"
@@ -192,6 +195,16 @@ if(CONFIG_SMK_HAS_RGB_BACKLIGHT)
 endif()
 if(CONFIG_SMK_BOARD_TEST_BOARD)
     list(APPEND smk_config_swift_defs "-DSMK_BOARD_TEST_BOARD")
+endif()
+
+if(CONFIG_SMK_FAST_SCAN)
+    list(APPEND smk_config_swift_defs "-DSMK_FAST_SCAN")
+endif()
+if(CONFIG_SMK_BLE_FAST_CONN_PARAMS)
+    list(APPEND smk_config_swift_defs "-DSMK_BLE_FAST_CONN_PARAMS")
+endif()
+if(CONFIG_SMK_LATENCY_TRACE)
+    list(APPEND smk_config_swift_defs "-DSMK_LATENCY_TRACE")
 endif()
 
 # Custom command to compile Swift files

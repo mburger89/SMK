@@ -56,6 +56,18 @@ set(SMK_SWIFT_TARGET "armv6m-none-none-eabi")
 include(${CMAKE_CURRENT_LIST_DIR}/../../cmake/FindEmbeddedSwiftc.cmake)
 smk_find_embedded_swiftc(${SMK_SWIFT_TARGET})
 
+# Firmware self-timing (Sources/SMKCore/LatencyTrace.swift): scan-period and
+# press-to-send statistics. Off by default; compiled out entirely when off.
+# Enable with `cmake -DSMK_LATENCY_TRACE=ON`. Output goes through kb_log, which is
+# a real sink on the RP2040 family (USB CDC) and SAMD21 (UART debug), but a no-op
+# stub on nRF52840 / STM32F4 / STM32WB: there, read the `smkLatencyStats` global
+# with a debugger/SWD memory read (`nm` for its address).
+option(SMK_LATENCY_TRACE "Compile in the scan latency trace" OFF)
+set(SMK_LATENCY_TRACE_DEF "")
+if(SMK_LATENCY_TRACE)
+    set(SMK_LATENCY_TRACE_DEF "-DSMK_LATENCY_TRACE")
+endif()
+
 # swiftc's ClangImporter needs arm-none-eabi-gcc's own newlib header paths —
 # same probe as the other hand-rolled ports.
 execute_process(
@@ -85,6 +97,8 @@ set(swift_srcs
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/smk/KeyMatrix.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/ClockInit.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/GPIORegisters.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../common/ScanIdle.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../common/SysTickClock.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/GPIOInit.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/KeymapStoreStub.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/UsbHid.swift"
@@ -106,6 +120,9 @@ set(swift_srcs
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/KeymapFrame.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/KeymapStorage.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/HIDTransport.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/ScanTiming.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/ReportQueue.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/LatencyTrace.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/LEDChain.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/KeymapProtocol.swift"
 )
@@ -128,6 +145,7 @@ add_custom_command(
             -enable-experimental-feature Extern
             -parse-as-library
             -DSMK_TARGET_SAMD21
+            ${SMK_LATENCY_TRACE_DEF}
             -DSMK_BOARD_XIAO_M0
             -import-objc-header "${CMAKE_CURRENT_SOURCE_DIR}/BridgingHeader.h"
             -wmo

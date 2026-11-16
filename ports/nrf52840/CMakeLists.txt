@@ -88,6 +88,18 @@ set(SMK_SWIFT_TARGET "armv7em-none-none-eabi")
 include(${CMAKE_CURRENT_LIST_DIR}/../../cmake/FindEmbeddedSwiftc.cmake)
 smk_find_embedded_swiftc(${SMK_SWIFT_TARGET})
 
+# Firmware self-timing (Sources/SMKCore/LatencyTrace.swift): scan-period and
+# press-to-send statistics. Off by default; compiled out entirely when off.
+# Enable with `cmake -DSMK_LATENCY_TRACE=ON`. Output goes through kb_log, which is
+# a real sink on the RP2040 family (USB CDC) and SAMD21 (UART debug), but a no-op
+# stub on nRF52840 / STM32F4 / STM32WB: there, read the `smkLatencyStats` global
+# with a debugger/SWD memory read (`nm` for its address).
+option(SMK_LATENCY_TRACE "Compile in the scan latency trace" OFF)
+set(SMK_LATENCY_TRACE_DEF "")
+if(SMK_LATENCY_TRACE)
+    set(SMK_LATENCY_TRACE_DEF "-DSMK_LATENCY_TRACE")
+endif()
+
 # ---------------------------------------------------------------------------
 # Full shared application layer: Sources/smk (Main.swift's scan loop/config
 # parsing, KeyMatrix.swift) + Sources/SMKCore (LayerEngine's binary
@@ -101,6 +113,8 @@ set(swift_srcs
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/smk/Main.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/smk/KeyMatrix.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/GPIORegisters.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../common/ScanIdle.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../common/SysTickClock.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/GPIOInit.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/Modifier.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/Debounce.swift"
@@ -120,6 +134,9 @@ set(swift_srcs
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/LedPixelBuffer.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/KeymapStorage.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/HIDTransport.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/ScanTiming.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/ReportQueue.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/LatencyTrace.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/LEDChain.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/KeymapProtocol.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/UsbHid.swift"
@@ -183,6 +200,7 @@ add_custom_command(
             -enable-experimental-feature Extern
             -parse-as-library
             -DSMK_TARGET_NRF52840
+            ${SMK_LATENCY_TRACE_DEF}
             -D${NRF52840_BOARD_DEFINE}
             -import-objc-header "${CMAKE_CURRENT_SOURCE_DIR}/BridgingHeader.h"
             -wmo
@@ -362,7 +380,7 @@ target_sources(smk_nrf52840 PRIVATE
     # Critical #2 fix-round finding: hci.c requires a real run loop
     # (btstack_run_loop_init()) before hci_init(), and something has to
     # pump it every tick — this is BTstack's own generic "embedded" run
-    # loop, driven from platform_glue.c's vTaskDelay via
+    # loop, driven from platform_glue.c's smk_platform_poll via
     # btstack_run_loop_embedded_execute_once(). See ble_hid_sdc.c's own
     # comment (next to its hal_time_ms()/hal_cpu_* implementations, which
     # this file requires) for the full story.

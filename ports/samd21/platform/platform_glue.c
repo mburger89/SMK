@@ -3,12 +3,12 @@
 // (this board has no radio, permanently — a XIAO M0 is USB-only). Mirrors
 // ports/stm32f4/platform/platform_glue.c.
 //
-// This is a build-only bring-up pass — kb_log and vTaskDelay are
-// placeholders, same status as the other ARM ports':
+// This is a build-only bring-up pass — kb_log is a
+// placeholder, same status as the other ARM ports':
 //   - kb_log: no-op. Real firmware could route this to a UART or SWO once
 //     one is selected during hardware bring-up.
-//   - vTaskDelay: busy-loop only. Real timing should come from SysTick once
-//     wired up — not done in this pass.
+//   - pacing is no longer here: smk_scan_idle in ports/common/ScanIdle.swift
+//     (SysTick clock), with smk_platform_poll below as its service pass.
 //
 // Unlike the STM32 ports, no `_init` stub is needed here: the vendored
 // startup_samd21.c ships with its `__libc_init_array()` call commented out
@@ -19,6 +19,7 @@
 #include <stdint.h>
 
 extern void smk_clock_init(void); // DFLL48M bring-up (ports/samd21/ClockInit.swift)
+extern void smk_systick_start(void); // SysTick 1 ms clock (ports/common/SysTickClock.swift)
 extern void app_main_swift(void); // shared entry point (Sources/smk/Main.swift)
 extern void kb_usb_task(void);    // pumps TinyUSB (ports/samd21/UsbHid.swift)
 
@@ -130,15 +131,14 @@ void kb_log(const char *msg) {
     dbg_blink(1);
 }
 
-// --- Cooperative delay shim ----------------------------------------------
-// The shared scan loop calls vTaskDelay(1) once per tick. Placeholder
-// busy-loop only (no calibrated timer yet).
-void vTaskDelay(uint32_t ticks) {
+// --- Cooperative poll ------------------------------------------------------
+// Called once per scan by smk_scan_idle() (ports/common/ScanIdle.swift), which
+// then spins until the real 1 ms scan period (SysTick clock,
+// ports/common/SysTickClock.swift) has elapsed. This used to be vTaskDelay(),
+// an uncalibrated busy loop; pacing now lives in the Swift pacer. Only the
+// cooperative service calls remain here.
+void smk_platform_poll(void) {
     kb_usb_task();
-    if (ticks == 0) ticks = 1;
-    for (volatile uint32_t i = 0; i < ticks * 30000u; i++) {
-        __asm__ volatile("nop");
-    }
 }
 
 // --- Connection-mode config ------------------------------------------------
@@ -154,6 +154,7 @@ int main(void) {
     dbg_led_init();
     dbg_blink(1);     // TEMPORARY: reached main()
     smk_clock_init(); // DFLL48M/GCLK0 bring-up before anything else
+    smk_systick_start(); // real clock for the scan pacer; needs the 48 MHz clock
     dbg_cycles_per_unit = 150000u * 48u; // clock is 48x faster now
     dbg_blink(2);     // TEMPORARY: clock init survived
     uart_debug_init(); // needs GCLK0 at 48MHz, so only after smk_clock_init()

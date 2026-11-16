@@ -36,3 +36,10 @@ CONFIG_BT_NIMBLE_NVS_PERSIST=y
 # same call chain (see Sources/components/ble_helper.c's nimble_port_init
 # ordering comment).
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+
+# 1 kHz FreeRTOS tick. The scan loop paces itself with xTaskDelayUntil and
+# derives its delay in ticks from this value (Sources/smk/SmkConfig.swift's
+# smk_scan_idle): with the default 10 ms scan period the tick is just finer,
+# and with CONFIG_SMK_FAST_SCAN the 1 ms scan period needs it. A stale local
+# ./sdkconfig that still holds 100 degrades to a 10 ms scan (with a warning).
+CONFIG_FREERTOS_HZ=1000

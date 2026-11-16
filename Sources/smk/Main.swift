@@ -1,17 +1,18 @@
 // The Swift Programming Language
 // https://docs.swift.org/swift-book
 
-// Platform functions the shared scan loop calls -- vTaskDelay, kb_log,
-// smk_default_mode_is_wired, and the per-target HID transport factories
+// Platform functions the shared scan loop calls -- smk_scan_idle (pacing:
+// ESP32-C6 Sources/smk/SmkConfig.swift, every ARM port ports/common/ScanIdle.swift),
+// smk_now_us, kb_log, smk_default_mode_is_wired, and the per-target HID transport factories
 // makeBleTransport()/makeWiredTransport() -- need no declaration in this
 // file. On each target they are either a same-module Swift definition
 // (ESP32-C6: BleHelper.swift/WiredHidUart.swift/SmkConfig.swift; RP2040:
 // BleHidPicoW.swift/ports/common/BleHidGatt.swift/UsbHid.swift/
 // PlatformConfig.swift; the other ARM ports: UsbHid.swift, plus
 // ports/common/BleHidGatt.swift on nRF52840 and STM32WB), or a C function
-// whose prototype the target's bridging header already imports: vTaskDelay
-// via FreeRTOS on ESP32-C6 (Sources/smk/Bridging.h), and the
-// platform_glue.c / BleHidSdc.swift-backed ones via
+// whose prototype the target's bridging header already imports: the
+// FreeRTOS calls on ESP32-C6 (Sources/smk/Bridging.h), and the
+// platform_glue.c / BleHidSdc.swift-backed ones (smk_platform_poll) via
 // ports/{nrf52840,samd21,stm32f4,stm32wb}/BridgingHeader.h. A redundant
 // @_extern(c, ...) here would only shadow the imported prototype, and a
 // same-module Swift definition can't coexist with one at all ("invalid
@@ -85,6 +86,12 @@ func applyMacroLayerEffects(_ effects: [LayerEffect], to engine: inout LayerEngi
     }
 }
 
+#if SMK_LATENCY_TRACE
+// Also readable with a debugger/SWD memory read on ports with no kb_log sink
+// (nRF52840, STM32F4, STM32WB; `nm` for the address).
+var smkLatencyStats = LatencyTrace()
+#endif
+
 @c
 func app_main_swift() {
     kb_log("Initialising SMK Keyboard...")
@@ -142,7 +149,11 @@ func app_main_swift() {
 
     // Initialize Hardware with dynamic pins
     let matrix = KeyMatrix(rowPins: cfg.rowPins, colPins: cfg.colPins, colsAreDriven: cfg.colsAreDriven)
-    var debouncer = DebouncedMatrix(totalKeys: cfg.rowPins.count * cfg.colPins.count)
+    // The eager-press policy's sample counts are tuned for a 1 ms scan period;
+    // the default ESP32-C6 build scans every 10 ms and keeps the symmetric
+    // 5-sample debounce exactly as before (see smkScanIsFast in ScanTiming.swift).
+    let debouncePolicy: DebouncePolicy = smkScanIsFast ? .eager : .symmetric()
+    var debouncer = DebouncedMatrix(totalKeys: cfg.rowPins.count * cfg.colPins.count, policy: debouncePolicy)
     var engine = LayerEngine()
     var report = HIDReport()
 
@@ -201,21 +212,21 @@ func app_main_swift() {
 
     // Factory-reset escape hatch: hold the key at row 0 / col 0 during boot
     // to erase the stored keymap and fall back to the compiled default.
-    // Uses the same per-iteration vTaskDelay(1) unit as the main scan loop
-    // below, so the actual wall-clock hold time follows whatever "1 tick"
-    // means on this platform already (~1s intended — time it with a
-    // stopwatch during hardware testing and adjust resetHoldScans if it
-    // feels too short or too long). This runs before the store is even
+    // Counted in scans of the shared scan period (smk_scan_idle() below paces
+    // both this loop and the main one), so the hold is smkFactoryResetHoldMs
+    // of wall-clock time whatever the period is: 100 scans at 10 ms, 1000 at
+    // 1 ms. (On RP2040 it used to be ~0.1 s, since a "tick" there was 1 ms.)
+    // This runs before the store is even
     // consulted, so it works even if a bad uploaded keymap somehow makes
     // the upload/erase command itself unreachable.
-    let resetHoldScans = 100
+    let resetHoldScans = smkScans(forMs: smkFactoryResetHoldMs)
     var resetHeld = true
     for _ in 0..<resetHoldScans {
         if !matrix.scan()[0] { // row 0, col 0
             resetHeld = false
             break
         }
-        vTaskDelay(1)
+        smk_scan_idle()
     }
     if resetHeld {
         platformKeymapStorage.erase()
@@ -276,22 +287,28 @@ func app_main_swift() {
     var lastSentReport = HIDReport()
     var lastSentMode = currentMode
     var pressedActions: [KeyAction] = [KeyAction](repeating: .none, count: totalKeys)
-    var macroPlayer = MacroPlayer()
+    // Macro timing is in wall-clock ms: the player ticks once per scan.
+    var macroPlayer = MacroPlayer(tickMs: smkScanPeriodMs)
 
     #if SMK_TARGET_ESP32C6
     // Battery voltage changes slowly, so polling it every scan tick would
-    // just waste ADC conversion time for no benefit. vTaskDelay(1) below is
-    // one real FreeRTOS tick (10ms at this project's default
-    // CONFIG_FREERTOS_HZ=100), so 2000 scan iterations is roughly 20
-    // seconds between reads — approximate, not calibrated against a
-    // stopwatch on real hardware.
-    let batteryPollIntervalScans = 2000
+    // just waste ADC conversion time for no benefit. Counted in scans of the
+    // shared scan period: smkBatteryPollIntervalMs (20 s) is 2000 scans at the
+    // default 10 ms and 20000 at 1 ms.
+    let batteryPollIntervalScans = smkScans(forMs: smkBatteryPollIntervalMs)
     var scansSinceLastBatteryPoll = 0
     #endif
 
     while true {
+        #if SMK_LATENCY_TRACE
+        let t0 = smk_now_us()
+        smkLatencyStats.scanStarted(nowUs: t0)
+        #endif
         let rawScan = matrix.scan()
         let cleanScan = debouncer.update(rawScan: rawScan)
+        #if SMK_LATENCY_TRACE
+        if rawScan != cleanScan { smkLatencyStats.rawEdgeSeen(nowUs: t0) }
+        #endif
 
         let result = processKeyEvents(
             cleanScan: cleanScan,
@@ -363,10 +380,19 @@ func app_main_swift() {
         // notification stream around the clock (observed live against an
         // iPhone: thousands of identical notify procedures), wasting
         // airtime and battery on every target.
+        //
+        // The transport can refuse (USB IN endpoint still busy: reachable at
+        // a 1 ms scan with a 1 ms endpoint interval). Then nothing is
+        // recorded as sent, and the next scan offers the then-current report
+        // again instead of silently losing the transition.
         if report != lastSentReport || currentMode != lastSentMode {
-            router.send(report, mode: currentMode)
-            lastSentReport = report
-            lastSentMode = currentMode
+            if router.send(report, mode: currentMode) {
+                lastSentReport = report
+                lastSentMode = currentMode
+                #if SMK_LATENCY_TRACE
+                smkLatencyStats.reportSent(nowUs: smk_now_us(), scanStartUs: t0)
+                #endif
+            }
         }
 
         #if SMK_TARGET_ESP32C6
@@ -377,6 +403,14 @@ func app_main_swift() {
         }
         #endif
 
-        vTaskDelay(1)
+        #if SMK_LATENCY_TRACE
+        if smkLatencyStats.shouldFlush(nowUs: smk_now_us(), anyKeyDown: cleanScan.any) {
+            var line = InlineArray<128, UInt8>(repeating: 0)
+            _ = smkLatencyStats.format(into: &line)
+            line.span.withUnsafeBufferPointer { kb_log(UnsafeRawPointer($0.baseAddress!).assumingMemoryBound(to: CChar.self)) }
+        }
+        #endif
+
+        smk_scan_idle()
     }
 }

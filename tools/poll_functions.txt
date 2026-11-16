@@ -42,3 +42,24 @@ samd21:smk_clock_init
 stm32f4:smk_clock_init
 stm32wb:smk_clock_init
 stm32wb:smk_enable_lse_and_rf_wakeup_clock
+# The scan pacer's spin until the period has elapsed (ports/common/ScanIdle.swift),
+# all ten ARM gate targets. ScanPacer.remainingUs inlines into it; the loop must survive.
+feather_nrf52840:smk_scan_idle
+nrf52840dk:smk_scan_idle
+pico2:smk_scan_idle
+pico2_w:smk_scan_idle
+pico:smk_scan_idle
+pico_w:smk_scan_idle
+samd21:smk_scan_idle
+smk_kbd_rp2040:smk_scan_idle
+stm32f4:smk_scan_idle
+stm32wb:smk_scan_idle
+# ESP32-C6 paces with the FreeRTOS delay-until call (Sources/smk/SmkConfig.swift).
+esp32c6:smk_scan_idle>xTaskDelayUntil
+# smk_now_us's consistent-read retry loop (ports/common/SysTickClock.swift; the
+# SysTick ports only -- RP2040 and ESP32-C6 read their SDK timer once).
+feather_nrf52840:smk_now_us
+nrf52840dk:smk_now_us
+samd21:smk_now_us
+stm32f4:smk_now_us
+stm32wb:smk_now_us

@@ -39,14 +39,28 @@ func smk_default_mode_is_wired() -> Int32 { 1 }
 // redeclaration conflict (same established SourceKit lesson as
 // kb_usb_task above).
 
+// Used by BleHidKbdUart.swift's bring-up delays (not by the scan loop any more).
 @_extern(c, "sleep_ms")
 func sleep_ms(_ ms: UInt32)
 
+// Real microsecond clock for the shared scan pacer (ports/common/ScanIdle.swift):
+// time_us_64() is an out-of-line pico-sdk function reading the 1 MHz timer.
+@_extern(c, "time_us_64")
+func time_us_64() -> UInt64
+
 @c
-func vTaskDelay(_ ticks: UInt32) {
+func smk_now_us() -> UInt32 { UInt32(truncatingIfNeeded: time_us_64()) }
+
+@c
+func smk_now_ms() -> UInt32 { UInt32(truncatingIfNeeded: time_us_64() / 1000) }
+
+// One cooperative service pass per scan, called by smk_scan_idle(). Not
+// declared in BridgingHeader.h: a same-module definition cannot coexist with
+// an imported prototype.
+@c
+func smk_platform_poll() {
     kb_usb_task()
     #if SMK_BOARD_KBD_RP2040
     ble_kbd_uart_poll()
     #endif
-    sleep_ms(ticks == 0 ? 1 : ticks)
 }

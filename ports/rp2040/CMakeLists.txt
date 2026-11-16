@@ -115,10 +115,14 @@ set(SHARED_SWIFT_SRCS
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/KeymapFrame.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/KeymapStorage.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/HIDTransport.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/ScanTiming.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/ReportQueue.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/LatencyTrace.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/LEDChain.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/KeymapProtocol.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/LedPixelBuffer.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/GPIORegisters.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../common/ScanIdle.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/GPIOInit.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/UsbHid.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/PlatformConfig.swift"
@@ -406,6 +410,12 @@ endforeach()
 # definitely sees them too, regardless of how CMake's native Swift-language
 # support maps COMPILE_DEFINITIONS for a mixed C/Swift target.
 set(_smk_swift_defs "-DSMK_TARGET_RP2040")
+# Firmware self-timing (Sources/SMKCore/LatencyTrace.swift), compiled out unless
+# `cmake -DSMK_LATENCY_TRACE=ON`. The trace prints through kb_log (USB CDC here).
+option(SMK_LATENCY_TRACE "Compile in the scan latency trace" OFF)
+if(SMK_LATENCY_TRACE)
+    set(_smk_swift_defs "${_smk_swift_defs} -DSMK_LATENCY_TRACE")
+endif()
 if(SMK_IS_KBD_RP2040)
     set(_smk_swift_defs "${_smk_swift_defs} -DSMK_BOARD_KBD_RP2040 -DSMK_RGB_AVAILABLE")
 endif()

@@ -128,7 +128,7 @@ func init_wired_link() {
     dbg_blink(7)                 // TEMPORARY: full USB init reported success
 }
 
-// Pump TinyUSB. Called every scan tick from platform_glue.c's vTaskDelay —
+// Pump TinyUSB. Called every scan tick from platform_glue.c's smk_platform_poll —
 // a real Swift/C boundary crossing, hence @c.
 @c
 func kb_usb_task() {
@@ -163,12 +163,11 @@ func smk_debug_probe() -> Int32 {
 // TinyUSB requires this under CFG_TUSB_OS == OPT_OS_NONE — uncalibrated
 // per-call counter, NOT a real millisecond clock (same status as the
 // stm32f4/nrf52840 ports; a real SysTick-based clock is future work).
-private var s_millisCounter: UInt32 = 0
-
+// A real millisecond clock now: the shared SysTick clock
+// (ports/common/SysTickClock.swift, started from main()).
 @c
 func tusb_time_millis_api() -> UInt32 {
-    s_millisCounter &+= 1
-    return s_millisCounter
+    smk_now_ms()
 }
 
 struct UsbHidTransport: HIDTransport {

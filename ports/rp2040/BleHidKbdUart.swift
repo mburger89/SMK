@@ -343,7 +343,7 @@ private func cyw43439BtInit() {
     hci_set_chipset(btstack_chipset_bcm_instance())
 }
 
-// Call regularly from the app's cooperative loop (see vTaskDelay() in
+// Call regularly from the app's cooperative loop (see smk_platform_poll() in
 // PlatformConfig.swift). Does two independent jobs each tick:
 //  1. Drains the UART RX FIFO into whatever buffer BTstack last requested
 //     via receive_block(), firing the block_received callback once full —

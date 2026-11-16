@@ -306,7 +306,7 @@ func POWER_CLOCK_IRQHandler() {
 
 // Application must call this promptly (per mpsl.rst, "within a couple of
 // ms") whenever mpslLowPrioIRQn fires. Wired from platform_glue.c's
-// vTaskDelay shim (called every scan tick, same as kb_usb_task()) rather
+// smk_platform_poll (called every scan tick, same as kb_usb_task()) rather
 // than from the ISR itself — matches this project's existing
 // poll-from-the-cooperative-loop style (see ble_kbd_uart_poll() in
 // ports/rp2040/platform/ble_hid_kbd_uart.c for the RP2040 equivalent

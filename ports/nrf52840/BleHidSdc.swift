@@ -161,7 +161,7 @@ private var sdcMsgBuf = InlineArray<258, UInt8>(repeating: 0)
 
 // Drains any pending event/data from SDC and forwards it to BTstack — the
 // "read" half of this transport (send_packet above is the "write" half).
-// Called every scan tick from platform_glue.c's vTaskDelay (hence @c),
+// Called every scan tick from platform_glue.c's smk_platform_poll (hence @c),
 // same cooperative-polling style as mpsl_glue_poll()/kb_usb_task().
 //
 // hci_internal_msg_get (NOT bare sdc_hci_get) is load-bearing — Critical #1:
@@ -208,7 +208,7 @@ func initBleHidSdc() {
     // Critical #2: hci.c registers timers/data sources against whatever run
     // loop btstack_run_loop_init() configured — must precede hci_init().
     // btstack_run_loop_embedded_execute_once() is pumped every tick from
-    // platform_glue.c's vTaskDelay, alongside sdc_transport_poll() above.
+    // platform_glue.c's smk_platform_poll, alongside sdc_transport_poll() above.
     btstack_run_loop_init(btstack_run_loop_embedded_get_instance())
 
     guard sdc_init(smk_sdc_fault_handler) == 0 else {

@@ -95,7 +95,7 @@ let gpio = GPIORegisters(address: GPIORegisters.base)
 //
 // SAMD21: 48 MHz CPU clock (GCLK generator 0 fed by DFLL48M, divide-by-1),
 // set by smk_clock_init() in ports/samd21/ClockInit.swift.
-private let smkSettleCpuMHz: UInt32 = 48
+let smkCpuMHz: UInt32 = 48
 
 // Each iteration is a volatile load plus a decrement and a taken backward
 // branch, so it takes at least 2 cycles (in practice more: the bus access
@@ -107,7 +107,7 @@ private let smkSettleCpuMHz: UInt32 = 48
 // --check-polls can find (scan() must call it; its loop must survive).
 @inline(never)
 func smkSettleDelay() {
-    var remaining = smkMatrixSettleMicros * smkSettleCpuMHz / 2
+    var remaining = smkMatrixSettleMicros * smkCpuMHz / 2
     while remaining != 0 {
         _ = gpio.input
         remaining &-= 1

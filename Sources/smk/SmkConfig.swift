@@ -56,3 +56,46 @@ func smk_rgb_gpio() -> Int32 {
     return 16 // spare/unconnected pad on smk_kbd
 #endif
 }
+
+// ---------------------------------------------------------------------------
+// Scan clock and pacing (see docs/superpowers/specs/2026-11-16-key-latency-design.md)
+// ---------------------------------------------------------------------------
+
+@_extern(c, "esp_timer_get_time")
+func esp_timer_get_time() -> Int64
+
+/// Free-running microseconds, wrapping at 2^32 (~71 min); `ScanPacer` and
+/// `LatencyTrace` are wrap-safe.
+@c
+func smk_now_us() -> UInt32 { UInt32(truncatingIfNeeded: esp_timer_get_time()) }
+
+@c
+func smk_now_ms() -> UInt32 { UInt32(truncatingIfNeeded: esp_timer_get_time() / 1000) }
+
+private var smkLastWake: TickType_t = 0
+private var smkLastWakeValid = false
+
+/// Sleeps until the next scan is due: `smkScanPeriodUs` after the previous
+/// one, drift-free (xTaskDelayUntil). The delay in ticks is derived from the
+/// real CONFIG_FREERTOS_HZ, so a stale root `sdkconfig` still at HZ=100
+/// degrades to 10 ms scanning instead of misbehaving (and logs a warning
+/// when the 1 ms scan option is on). NimBLE and the CH9350 UART run in their
+/// own tasks, so there is nothing else to poll here.
+@c
+func smk_scan_idle() {
+    let hz = TickType_t(CONFIG_FREERTOS_HZ)
+    let ticks = max(1, hz * smkScanPeriodUs / 1_000_000)
+    if !smkLastWakeValid {
+        #if SMK_FAST_SCAN
+        if CONFIG_FREERTOS_HZ != 1000 {
+            kb_log("WARNING: CONFIG_FREERTOS_HZ is not 1000 (stale sdkconfig?); scan period degraded")
+        }
+        #endif
+        smkLastWake = xTaskGetTickCount()
+        smkLastWakeValid = true
+    }
+    if xTaskDelayUntil(&smkLastWake, ticks) == 0 {
+        // Deadline already passed (pdFALSE): resync, never burst to catch up.
+        smkLastWake = xTaskGetTickCount()
+    }
+}

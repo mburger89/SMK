@@ -67,6 +67,18 @@ set(SMK_SWIFT_TARGET "armv7em-none-none-eabi")
 include(${CMAKE_CURRENT_LIST_DIR}/../../cmake/FindEmbeddedSwiftc.cmake)
 smk_find_embedded_swiftc(${SMK_SWIFT_TARGET})
 
+# Firmware self-timing (Sources/SMKCore/LatencyTrace.swift): scan-period and
+# press-to-send statistics. Off by default; compiled out entirely when off.
+# Enable with `cmake -DSMK_LATENCY_TRACE=ON`. Output goes through kb_log, which is
+# a real sink on the RP2040 family (USB CDC) and SAMD21 (UART debug), but a no-op
+# stub on nRF52840 / STM32F4 / STM32WB: there, read the `smkLatencyStats` global
+# with a debugger/SWD memory read (`nm` for its address).
+option(SMK_LATENCY_TRACE "Compile in the scan latency trace" OFF)
+set(SMK_LATENCY_TRACE_DEF "")
+if(SMK_LATENCY_TRACE)
+    set(SMK_LATENCY_TRACE_DEF "-DSMK_LATENCY_TRACE")
+endif()
+
 # swiftc's bundled ClangImporter has no idea where arm-none-eabi-gcc's own
 # newlib headers live. Same fix ports/stm32f4/CMakeLists.txt (and
 # ports/nrf52840/CMakeLists.txt before it) already needed — ask the real
@@ -103,6 +115,8 @@ set(swift_srcs
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/smk/KeyMatrix.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/ClockInit.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/GPIORegisters.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../common/ScanIdle.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../common/SysTickClock.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/GPIOInit.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/KeymapStoreStub.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/UsbHid.swift"
@@ -130,6 +144,9 @@ set(swift_srcs
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/KeymapFrame.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/KeymapStorage.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/HIDTransport.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/ScanTiming.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/ReportQueue.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/LatencyTrace.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/LEDChain.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/KeymapProtocol.swift"
     # Shared BTstack HID-over-GATT logic (GATT/SM/adv setup, packet handler,
@@ -156,6 +173,7 @@ add_custom_command(
             -enable-experimental-feature Extern
             -parse-as-library
             -DSMK_TARGET_STM32WB
+            ${SMK_LATENCY_TRACE_DEF}
             -DSMK_BOARD_STM32WB_NUCLEO
             -import-objc-header "${CMAKE_CURRENT_SOURCE_DIR}/BridgingHeader.h"
             -wmo
@@ -347,7 +365,7 @@ target_sources(smk_stm32wb PRIVATE
     "${BTSTACK_PATH}/platform/embedded/hci_dump_embedded_stdout.c"
     # Generic "embedded" run loop: hci.c needs a run loop installed before
     # hci_init(), and this port's transport hangs its polling data source off
-    # it. Pumped from platform_glue.c's vTaskDelay via smk_ble_poll().
+    # it. Pumped from platform_glue.c's smk_platform_poll via smk_ble_poll().
     "${BTSTACK_PATH}/platform/embedded/btstack_run_loop_embedded.c"
     "${BTSTACK_PATH}/3rd-party/rijndael/rijndael.c"     # AES (ENABLE_SOFTWARE_AES128)
     "${BTSTACK_PATH}/3rd-party/micro-ecc/uECC.c"        # ECC (ENABLE_MICRO_ECC_FOR_LE_SECURE_CONNECTIONS)
@@ -356,7 +374,7 @@ target_sources(smk_stm32wb PRIVATE
 
 # Disables platform_glue.c's Task-4 init_ble_hid()/send_keyboard_report()
 # stubs now that ble_hid_wb.c defines them for real, and enables that file's
-# smk_ble_poll() call in vTaskDelay. Applies to every source in the target,
+# smk_ble_poll() call in smk_platform_poll. Applies to every source in the target,
 # not just this line's neighbours — same mechanism as
 # ports/nrf52840/CMakeLists.txt's SMK_HAS_REAL_BLE_HID_SDC.
 target_compile_definitions(smk_stm32wb PRIVATE SMK_HAS_REAL_BLE_HID_WB)

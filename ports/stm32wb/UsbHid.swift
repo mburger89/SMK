@@ -122,7 +122,7 @@ func init_wired_link() {
     _ = tusb_rhport_init(0, nil)
 }
 
-// Pump TinyUSB. Called every scan tick from platform_glue.c's vTaskDelay
+// Pump TinyUSB. Called every scan tick from platform_glue.c's smk_platform_poll
 // via its own `extern void kb_usb_task(void);` declaration — a real
 // Swift/C boundary crossing, so @c (unlike init_wired_link/
 // send_wired_report below, called only from Main.swift, plain Swift-to-
@@ -146,12 +146,11 @@ func send_wired_report(_ modifier: UInt8, _ keys: UnsafePointer<UInt8>) -> Bool 
 // requirement ports/stm32f4/UsbHid.swift's tusb_time_millis_api already
 // documents (verified against the vendored tusb.c). Uncalibrated per-call
 // counter, NOT a real millisecond clock — no hardware timer wired up yet.
-private var s_millisCounter: UInt32 = 0
-
+// A real millisecond clock now: the shared SysTick clock
+// (ports/common/SysTickClock.swift, started from main()).
 @c
 func tusb_time_millis_api() -> UInt32 {
-    s_millisCounter &+= 1
-    return s_millisCounter
+    smk_now_ms()
 }
 
 struct UsbHidTransport: HIDTransport {

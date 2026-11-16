@@ -39,7 +39,7 @@ func init_keyboard_pins(_ rows: UnsafePointer<Int32>, _ rowCount: Int32, _ cols:
 // `for _ in 0...50 {}`, which LLVM deleted outright — no settle time at all.
 //
 // 5 µs is ~3x the slowest RC estimate and still costs only
-// 5 µs x (strobes per scan, 12 on smk_kbd) = 60 µs of a 10 ms scan tick.
+// 5 µs x (strobes per scan, 12 on smk_kbd) = 60 µs of a scan period (10 ms default on ESP32-C6, 1 ms elsewhere).
 // Ports with a calibrated microsecond delay in their SDK use it (ESP32-C6
 // ROM esp_rom_delay_us, pico-sdk busy_wait_us_32); the rest spin a counted
 // loop of volatile GPIO reads sized from their CPU clock so the real delay
