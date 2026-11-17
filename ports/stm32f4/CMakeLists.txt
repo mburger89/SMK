@@ -79,6 +79,16 @@ if(SMK_LATENCY_TRACE)
     set(SMK_LATENCY_TRACE_DEF "-DSMK_LATENCY_TRACE")
 endif()
 
+# Eager-press debounce (2-sample press, 5-sample release, 5-sample lockout; tuned for the 1 ms
+# scan every ARM port runs) is the default. `-DSMK_EAGER_DEBOUNCE=OFF` falls back to the
+# symmetric 5-sample policy at the same 1 ms scan (5 ms to register a press), for a first real
+# matrix that ghosts or double-presses. See CLAUDE.md "Debounce fallback".
+option(SMK_EAGER_DEBOUNCE "Eager-press debounce (OFF = symmetric 5-sample)" ON)
+set(SMK_OPTION_DEFS "")
+if(NOT SMK_EAGER_DEBOUNCE)
+    list(APPEND SMK_OPTION_DEFS "-DSMK_SYMMETRIC_DEBOUNCE")
+endif()
+
 # swiftc's bundled ClangImporter has no idea where arm-none-eabi-gcc's own
 # newlib headers live. Same fix ports/nrf52840/CMakeLists.txt already needed
 # (see that file's own comment for the full story) — ask the real compiler
@@ -163,6 +173,7 @@ add_custom_command(
             -parse-as-library
             -DSMK_TARGET_STM32F4
             ${SMK_LATENCY_TRACE_DEF}
+            ${SMK_OPTION_DEFS}
             -DSMK_BOARD_STM32F4_BLACKPILL
             -import-objc-header "${CMAKE_CURRENT_SOURCE_DIR}/BridgingHeader.h"
             -wmo

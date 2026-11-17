@@ -107,6 +107,23 @@ if(SMK_LATENCY_TRACE)
     set(SMK_LATENCY_TRACE_DEF "-DSMK_LATENCY_TRACE")
 endif()
 
+# Eager-press debounce (2-sample press, 5-sample release, 5-sample lockout; tuned for the 1 ms
+# scan every ARM port runs) is the default. `-DSMK_EAGER_DEBOUNCE=OFF` falls back to the
+# symmetric 5-sample policy at the same 1 ms scan (5 ms to register a press), for a first real
+# matrix that ghosts or double-presses. See CLAUDE.md "Debounce fallback".
+option(SMK_EAGER_DEBOUNCE "Eager-press debounce (OFF = symmetric 5-sample)" ON)
+set(SMK_OPTION_DEFS "")
+if(NOT SMK_EAGER_DEBOUNCE)
+    list(APPEND SMK_OPTION_DEFS "-DSMK_SYMMETRIC_DEBOUNCE")
+endif()
+# Request 7.5-15 ms / latency 4 BLE connection parameters after connect (mirrors the ESP32-C6
+# CONFIG_SMK_BLE_FAST_CONN_PARAMS). Default OFF: the host keeps its own parameters; the granted
+# ones are logged either way.
+option(SMK_BLE_FAST_CONN_PARAMS "Request fast BLE connection parameters after connect" OFF)
+if(SMK_BLE_FAST_CONN_PARAMS)
+    list(APPEND SMK_OPTION_DEFS "-DSMK_BLE_FAST_CONN_PARAMS")
+endif()
+
 # ---------------------------------------------------------------------------
 # Full shared application layer: Sources/smk (Main.swift's scan loop/config
 # parsing, KeyMatrix.swift) + Sources/SMKCore (LayerEngine's binary
@@ -208,6 +225,7 @@ add_custom_command(
             -parse-as-library
             -DSMK_TARGET_NRF52840
             ${SMK_LATENCY_TRACE_DEF}
+            ${SMK_OPTION_DEFS}
             -D${NRF52840_BOARD_DEFINE}
             -import-objc-header "${CMAKE_CURRENT_SOURCE_DIR}/BridgingHeader.h"
             -wmo

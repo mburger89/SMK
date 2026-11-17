@@ -241,12 +241,16 @@ private func packetHandler(_ packetType: UInt8, _ channel: UInt16, _ packet: Uns
     } else if eventType == 0xE7 { // HCI_EVENT_META_GAP (btstack_defines.h) — verified 0xE7u
         // GAP_SUBEVENT_LE_CONNECTION_COMPLETE (0x08): status at 3, handle LE16 at 4
         // (btstack_event.h gap_subevent_le_connection_complete_get_connection_handle).
-        // Ask for a short interval with peripheral latency; the host may still
-        // refuse or pick its own (iOS), which the "BLE conn" log below shows.
+        // With SMK_BLE_FAST_CONN_PARAMS (CMake option, default off, like the
+        // ESP32-C6's CONFIG_SMK_BLE_FAST_CONN_PARAMS), ask for a short interval
+        // with peripheral latency; the host may still refuse or pick its own
+        // (iOS). The "BLE conn" log below reports what was granted either way.
+        #if SMK_BLE_FAST_CONN_PARAMS
         if packet[2] == 0x08 && packet[3] == 0 {
             _ = gap_request_connection_parameter_update(
                 le16(packet, 4), smkBleConnItvlMin, smkBleConnItvlMax, smkBleConnLatency, smkBleSupervisionTimeout)
         }
+        #endif
     } else if eventType == 0x3E { // HCI_EVENT_LE_META (btstack_defines.h) — verified 0x3Eu
         // HCI_SUBEVENT_LE_CONNECTION_UPDATE_COMPLETE (0x03): status 3, handle 4,
         // interval LE16 at 6, latency LE16 at 8.
