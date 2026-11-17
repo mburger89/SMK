@@ -52,18 +52,31 @@ func printf(_ format: UnsafePointer<CChar>, _ arg: UnsafePointer<CChar>) -> Int3
 // @_extern(c, "printf") signature (two conflicting declarations of one C symbol crash swiftc's
 // IRGen).
 private func kbLogRc(_ msg: UnsafePointer<CChar>, _ rc: Int32) {
-    var digits = [UInt8](repeating: 0, count: 14)   // sign + 10 digits + NUL, zero-filled
-    var pos = 12
+    // The whole line goes out in one printf so a concurrent log from another
+    // task cannot land between the message and its code. Capacity: prefix 6 +
+    // message (capped at 120) + " rc=" 4 + sign and 10 digits 11 + "\n" + NUL.
+    var line = InlineArray<144, UInt8>(repeating: 0)
+    var n = 0
+    func put(_ b: UInt8) { line[n] = b; n += 1 }
+    func putLiteral(_ s: StaticString) { s.withUTF8Buffer { for b in $0 { put(b) } } }
+    putLiteral("[SMK] ")
+    var i = 0
+    while i < 120, msg[i] != 0 { put(UInt8(bitPattern: msg[i])); i += 1 }
+    putLiteral(" rc=")
+    var digits = InlineArray<10, UInt8>(repeating: 0)
+    var d = 0
     var mag = rc.magnitude
     repeat {
-        digits[pos] = UInt8(truncatingIfNeeded: 0x30 + mag % 10)
+        digits[d] = UInt8(truncatingIfNeeded: 0x30 + mag % 10)
         mag /= 10
-        pos -= 1
+        d += 1
     } while mag != 0
-    if rc < 0 { digits[pos] = 0x2D; pos -= 1 }
-    _ = printf("[SMK] %s rc=", msg)
-    digits.withUnsafeBufferPointer { p in
-        _ = printf("%s\n", UnsafeRawPointer(p.baseAddress! + pos + 1).assumingMemoryBound(to: CChar.self))
+    if rc < 0 { put(0x2D) }
+    while d > 0 { d -= 1; put(digits[d]) }
+    put(0x0A)
+    // line[n] is still the zero fill: the NUL terminator.
+    line.span.withUnsafeBufferPointer { p in
+        _ = printf("%s", UnsafeRawPointer(p.baseAddress!).assumingMemoryBound(to: CChar.self))
     }
 }
 
