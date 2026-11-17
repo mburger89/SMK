@@ -96,11 +96,20 @@ extension LayerEngine {
         colsAreDriven: try #require(matrix["colsAreDriven"] as? Int) != 0,
         layers: try #require(keymap["layers"] as? [[[String]]]))
 
-    #expect(built == defaultKeymapBytes)
+    #expect(built == defaultKeymapArray)
 }
 
 /// Test-only: `MacroStep.text` carries raw bytes (no `String` on the shipped path),
 /// so tests spell their payloads as readable text through this helper.
 func textStep(_ s: String, msPerChar: Int) -> MacroStep {
     .text(Array(s.utf8), msPerChar: msPerChar)
+}
+
+/// Test-only: `defaultKeymapBytes` is an `InlineArray` (a `.rodata` blob on the embedded
+/// targets); tests that compare, slice or append want a plain array.
+var defaultKeymapArray: [UInt8] {
+    var out: [UInt8] = []
+    let s = defaultKeymapBytes.span
+    for i in 0..<s.count { out.append(s[i]) }
+    return out
 }

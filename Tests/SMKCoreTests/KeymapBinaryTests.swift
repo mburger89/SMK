@@ -78,7 +78,7 @@ private func samplePayload(layerCount: Int) -> [UInt8] {
     // decoder throw -- the caller then falls back to the compiled default
     // -- never crash the board. A trap here kills the whole test process,
     // so this passing at all is the proof.
-    let full = defaultKeymapBytes
+    let full = defaultKeymapArray
     #expect((try? decodeKeymapPayload(full.span)) != nil)
     for n in 0..<full.count {
         let prefix = Array(full[0..<n])
@@ -102,7 +102,7 @@ private func samplePayload(layerCount: Int) -> [UInt8] {
 }
 
 @Test func trailingBytesAreRejected() {
-    let bytes = defaultKeymapBytes + [0]
+    let bytes = defaultKeymapArray + [0]
     #expect(throws: KeymapDecodeError.trailingBytes) { _ = try decodeKeymapPayload(bytes.span) }
 }
 
@@ -275,7 +275,7 @@ private func sampleMacroPayload() -> [UInt8] {
 // reads, and nothing but this test keeps the two honest with each other.
 
 @Test func compiledDefaultKeymapRoundTrips() throws {
-    let bytes = defaultKeymapBytes
+    let bytes = defaultKeymapArray
     let payload = try decodeKeymapPayload(bytes.span)
 
     // Matches ~/esp/SMK/keymap.json's "matrix" object -- the smk_kbd

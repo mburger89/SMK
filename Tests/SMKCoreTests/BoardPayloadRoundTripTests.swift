@@ -99,5 +99,5 @@ private func expectedAction(_ token: String) -> KeyAction {
 /// takes the same fallback branch.
 @Test func hostBuildFallsBackToTheSmkKbdBoard() throws {
     let smkKbd = try #require(generatedBoardPayloads.first { $0.board == "smk_kbd" })
-    #expect(defaultKeymapBytes == smkKbd.bytes)
+    #expect(defaultKeymapArray == smkKbd.bytes)
 }

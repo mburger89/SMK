@@ -205,7 +205,9 @@ for index, (name, spec, payload) in enumerate(compiled):
     else:
         lines.append(("#if " if index == 0 else "#elseif ") + define)
     lines.append("// %s (%d bytes)" % (name, len(payload)))
-    lines.append("let defaultKeymapBytes: [UInt8] = [")
+    # InlineArray, not [UInt8]: a [UInt8] global is a heap-layout object in .data.rel.ro/.data
+    # (copied to SRAM on esp32c6 and the pico-sdk family); InlineArray is a plain .rodata blob.
+    lines.append("let defaultKeymapBytes: InlineArray<%d, UInt8> = [" % len(payload))
     lines += byte_lines(payload)
     lines.append("]")
 lines += ["#endif", ""]
