@@ -142,7 +142,8 @@ private func sdcTransportSendPacket(_ packetType: UInt8, _ packet: UnsafeMutable
     return err == 0 ? 0 : -1
 }
 
-private let sdcTransportNameBytes: [UInt8] = Array("sdc".utf8) + [0]
+// "sdc" + NUL, spelled as bytes: no String.utf8 on the shipped path.
+private let sdcTransportNameBytes: [UInt8] = [0x73, 0x64, 0x63, 0x00]
 
 private var sdcTransport = HciTransportVtable(
     name: nil, // permanent copy installed by init (see below)

@@ -126,7 +126,7 @@ struct KeymapPayload {
 /// is a HID usage from `KeyCode`.
 enum MacroStep: Equatable {
     case keystroke(mods: UInt8, key: UInt8, holdMs: Int)
-    case text(String, msPerChar: Int)
+    case text([UInt8], msPerChar: Int)
     case delay(ms: Int)
     case layer(momentary: Bool, n: Int)
     case repeatBlock(count: Int, steps: [MacroStep])
@@ -351,8 +351,11 @@ private func decodeMacroStep(
         let length = Int(bytes[offset + 2])
         offset += 3
         guard offset + length <= count else { throw .badMacro }
+        // Raw bytes, not a String: the shipped path must not link Swift's String/Unicode
+        // machinery (8-20 KB per target). MacroPlayer maps bytes through asciiKeystroke
+        // and aborts at the first unmappable one, so no UTF-8 decoding is ever needed.
         let text = bytes.extracting(offset..<offset + length).withUnsafeBufferPointer {
-            String(decoding: $0, as: UTF8.self)
+            Array($0)
         }
         offset += length
         return .text(text, msPerChar: msPerChar)

@@ -46,12 +46,24 @@ import Glibc
 @_extern(c, "printf")
 func printf(_ format: UnsafePointer<CChar>, _ arg: UnsafePointer<CChar>) -> Int32
 
-// Interpolating log helper (numeric values ride Swift string interpolation,
-// emitted through the single-string printf binding above).
-private func kbLogDbg(_ s: String) {
-    var bytes = Array(s.utf8) + [0]
-    bytes.withUnsafeBufferPointer { p in
-        _ = printf("[SMK] %s\n", UnsafeRawPointer(p.baseAddress!).assumingMemoryBound(to: CChar.self))
+// Log helper for a fixed message plus one integer code, printed as "[SMK] <msg> rc=<n>".
+// The code is rendered to ASCII by hand and goes out through the single-string printf binding
+// above: no String interpolation (that links Swift's String/Unicode machinery), and no second
+// @_extern(c, "printf") signature (two conflicting declarations of one C symbol crash swiftc's
+// IRGen).
+private func kbLogRc(_ msg: UnsafePointer<CChar>, _ rc: Int32) {
+    var digits = [UInt8](repeating: 0, count: 14)   // sign + 10 digits + NUL, zero-filled
+    var pos = 12
+    var mag = rc.magnitude
+    repeat {
+        digits[pos] = UInt8(truncatingIfNeeded: 0x30 + mag % 10)
+        mag /= 10
+        pos -= 1
+    } while mag != 0
+    if rc < 0 { digits[pos] = 0x2D; pos -= 1 }
+    _ = printf("[SMK] %s rc=", msg)
+    digits.withUnsafeBufferPointer { p in
+        _ = printf("%s\n", UnsafeRawPointer(p.baseAddress! + pos + 1).assumingMemoryBound(to: CChar.self))
     }
 }
 
@@ -89,9 +101,12 @@ func kb_log(_ msg: UnsafePointer<CChar>) {
 private let hidReportMapBytes: [UInt8] = hidKeyboardReportMap
 
 // NUL-terminated so the pointers can serve as C strings.
-private let deviceNameBytes: [UInt8] = Array("SMK Keyboard".utf8) + [0]
-private let manufacturerBytes: [UInt8] = Array("Swift".utf8) + [0]
-private let serialNumberBytes: [UInt8] = Array("123456".utf8) + [0]
+// "SMK Keyboard" + NUL, spelled as bytes: no String.utf8 on the shipped path.
+private let deviceNameBytes: [UInt8] = [0x53, 0x4D, 0x4B, 0x20, 0x4B, 0x65, 0x79, 0x62, 0x6F, 0x61, 0x72, 0x64, 0x00]
+// "Swift" + NUL, spelled as bytes: no String.utf8 on the shipped path.
+private let manufacturerBytes: [UInt8] = [0x53, 0x77, 0x69, 0x66, 0x74, 0x00]
+// "123456" + NUL, spelled as bytes: no String.utf8 on the shipped path.
+private let serialNumberBytes: [UInt8] = [0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x00]
 
 // Permanent (never-freed) storage for every buffer the HID/BLE stack keeps
 // a pointer into past init — the Swift equivalent of the C original's
@@ -398,7 +413,7 @@ private func startAdvertising() {
 
     let rc1 = ble_gap_adv_set_fields(&fields)
     guard rc1 == 0 else {
-        kbLogDbg("error setting advertisement data rc=\(rc1)")
+        kbLogRc("error setting advertisement data", rc1)
         return
     }
 
@@ -408,7 +423,7 @@ private func startAdvertising() {
     rspFields.uuids128_is_complete = 1
     let rc2 = ble_gap_adv_rsp_set_fields(&rspFields)
     guard rc2 == 0 else {
-        kbLogDbg("error setting scan response data rc=\(rc2)")
+        kbLogRc("error setting scan response data", rc2)
         return
     }
 
@@ -421,7 +436,7 @@ private func startAdvertising() {
     // value is spelled directly).
     let rc3 = ble_gap_adv_start(0, nil, Int32.max, &advParams, nil, nil)
     guard rc3 == 0 else {
-        kbLogDbg("error enabling advertisement rc=\(rc3)")
+        kbLogRc("error enabling advertisement", rc3)
         return
     }
     kb_log("Advertising started")

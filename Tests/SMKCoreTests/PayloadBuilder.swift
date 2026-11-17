@@ -98,3 +98,9 @@ extension LayerEngine {
 
     #expect(built == defaultKeymapBytes)
 }
+
+/// Test-only: `MacroStep.text` carries raw bytes (no `String` on the shipped path),
+/// so tests spell their payloads as readable text through this helper.
+func textStep(_ s: String, msPerChar: Int) -> MacroStep {
+    .text(Array(s.utf8), msPerChar: msPerChar)
+}

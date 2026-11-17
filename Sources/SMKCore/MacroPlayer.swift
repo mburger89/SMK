@@ -348,8 +348,8 @@ struct MacroPlayer {
                 leafRemainingTicks = ticks
                 return tickDelay()
 
-            case .text(let string, let msPerChar):
-                leafTextBytes = Array(string.utf8)
+            case .text(let bytes, let msPerChar):
+                leafTextBytes = bytes
                 leafTextIndex = 0
                 leafTextMsPerChar = msPerChar
                 leafTextReleased = false

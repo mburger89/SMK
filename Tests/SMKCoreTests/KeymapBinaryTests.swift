@@ -209,7 +209,7 @@ private func sampleMacroPayload() -> [UInt8] {
     #expect(p.macros[0].id == 7)
     #expect(p.macros[0].steps == [
         .keystroke(mods: Modifier.leftShift.rawValue, key: KeyCode.b.rawValue, holdMs: 300),
-        .text("x", msPerChar: 10),
+        textStep("x", msPerChar: 10),
         .delay(ms: 500),
         .layer(momentary: true, n: 2),
         .repeatBlock(count: 3, steps: [.delay(ms: 20)]),

@@ -214,7 +214,9 @@ func app_main_swift() {
     let router = TransportRouter(ble: ble, wired: wired)
 
     var currentMode: ConnectionMode = (hasWiredBridge && smk_default_mode_is_wired() != 0) ? .wired : .bluetooth
-    kb_log(currentMode == .wired ? "Default connection mode: WIRED" : "Default connection mode: BLUETOOTH")
+    // if/else, not a ternary of literals: a ternary becomes a String and links String.utf8CString.
+    if currentMode == .wired { kb_log("Default connection mode: WIRED") }
+    else { kb_log("Default connection mode: BLUETOOTH") }
 
     // Factory-reset escape hatch: hold the key at row 0 / col 0 during boot
     // to erase the stored keymap and fall back to the compiled default.
@@ -406,7 +408,8 @@ func app_main_swift() {
         for event in result.connectionEvents {
             switch event {
             case .toggled(let mode):
-                kb_log(mode == .wired ? "Connection switched to: WIRED" : "Connection switched to: BLUETOOTH")
+                if mode == .wired { kb_log("Connection switched to: WIRED") }
+                else { kb_log("Connection switched to: BLUETOOTH") }
             case .ignored:
                 kb_log("toggle_conn ignored: this board has no wired HID bridge")
             }
