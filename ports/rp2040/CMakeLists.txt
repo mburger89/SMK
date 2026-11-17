@@ -26,6 +26,11 @@ if(NOT DEFINED ENV{PICO_SDK_PATH} AND NOT PICO_SDK_PATH)
     set(ENV{PICO_SDK_PATH} "$ENV{HOME}/pico-sdk")
 endif()
 
+# Size: pico-sdk defaults an unset build type to Release (-O3). MinSizeRel is -Os -DNDEBUG.
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE MinSizeRel CACHE STRING "" FORCE)
+endif()
+
 include(${CMAKE_CURRENT_LIST_DIR}/pico_sdk_import.cmake)
 
 # ---------------------------------------------------------------------------
@@ -200,6 +205,13 @@ add_executable(smk_rp2040 ${SHARED_SWIFT_SRCS} ${PLATFORM_C_SRCS})
 # pico-sdk provides C/C++ main by default; our main() is in platform_glue.c.
 # Linker language must be CXX (pico-sdk requirement for Swift targets).
 set_target_properties(smk_rp2040 PROPERTIES LINKER_LANGUAGE CXX)
+
+# Size: newlib-nano on compile (C sees nano's newlib.h) and link. The Swift ClangImporter include
+# lines below are separate and never see struct _reent. kb_log only prints %s; pico-sdk's panic()
+# still reaches vprintf, so printf stays but loses its float/exponent paths.
+target_compile_options(smk_rp2040 PRIVATE "$<$<COMPILE_LANGUAGE:C,CXX,ASM>:--specs=nano.specs>")
+target_link_options(smk_rp2040 PRIVATE --specs=nano.specs)
+target_compile_definitions(smk_rp2040 PRIVATE PICO_PRINTF_SUPPORT_FLOAT=0 PICO_PRINTF_SUPPORT_EXPONENTIAL=0)
 
 # ---------------------------------------------------------------------------
 # pico-sdk standard settings
