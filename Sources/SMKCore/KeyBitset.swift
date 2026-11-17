@@ -25,6 +25,13 @@ struct KeyBitset: Equatable {
         return false
     }
 
+    /// True when some position is set here but not in `other` (a key that is
+    /// raw-down while `other` still reads it up).
+    func hasPositionNotIn(_ other: KeyBitset) -> Bool {
+        for w in 0..<8 where words[w] & ~other.words[w] != 0 { return true }
+        return false
+    }
+
     // Hand-written: InlineArray isn't Equatable, so this can't be synthesized.
     static func == (lhs: KeyBitset, rhs: KeyBitset) -> Bool {
         for w in 0..<8 where lhs.words[w] != rhs.words[w] { return false }

@@ -76,3 +76,50 @@ private func text(_ t: inout LatencyTrace) -> String {
     _ = text(&t)
     #expect(text(&t) == "[SMK] trace period us min/avg/max=0/0/0 late=0 | press A=0/0/0 B=0/0/0 n=0")
 }
+
+private func pressedSet(_ down: [Int]) -> KeyBitset {
+    var b = KeyBitset()
+    for i in down { b[i] = true }
+    return b
+}
+
+@Test func rejectedGlitchDoesNotArmTheNextPress() {
+    var t = LatencyTrace()
+    // Raw blip on key 3, rejected by the debouncer: raw back to clean, no send.
+    t.observeScan(raw: pressedSet([3]), clean: pressedSet([]), nowUs: 100)
+    t.scanFinished(raw: pressedSet([3]), clean: pressedSet([]), sendPending: false)
+    t.observeScan(raw: pressedSet([]), clean: pressedSet([]), nowUs: 200)
+    t.scanFinished(raw: pressedSet([]), clean: pressedSet([]), sendPending: false)
+    // A real press much later: the edge must be the later one.
+    t.observeScan(raw: pressedSet([5]), clean: pressedSet([]), nowUs: 50_000)
+    t.scanFinished(raw: pressedSet([5]), clean: pressedSet([]), sendPending: false)
+    t.reportSent(nowUs: 51_000, scanStartUs: 50_900)
+    #expect(t.pressB.n == 1)
+    #expect(t.pressB.maxV == 1_000)
+}
+
+@Test func releaseTransitionNeverArms() {
+    var t = LatencyTrace()
+    t.observeScan(raw: pressedSet([]), clean: pressedSet([2]), nowUs: 100)   // key lifted, still debouncing
+    t.reportSent(nowUs: 900, scanStartUs: 800)
+    #expect(t.pressA.n == 0)
+}
+
+@Test func completedPressIsRecordedNotDisarmedFirst() {
+    var t = LatencyTrace()
+    t.observeScan(raw: pressedSet([1]), clean: pressedSet([]), nowUs: 0)
+    // Debounce completes: raw == clean on the scan that sends.
+    t.observeScan(raw: pressedSet([1]), clean: pressedSet([1]), nowUs: 1_000)
+    t.reportSent(nowUs: 1_200, scanStartUs: 1_000)
+    t.scanFinished(raw: pressedSet([1]), clean: pressedSet([1]), sendPending: false)
+    #expect(t.pressB.n == 1)
+    #expect(t.pressB.maxV == 1_200)
+}
+
+@Test func refusedSendKeepsTheEdgeArmed() {
+    var t = LatencyTrace()
+    t.observeScan(raw: pressedSet([1]), clean: pressedSet([]), nowUs: 0)
+    t.scanFinished(raw: pressedSet([1]), clean: pressedSet([1]), sendPending: true)
+    t.reportSent(nowUs: 2_000, scanStartUs: 1_900)
+    #expect(t.pressB.maxV == 2_000)
+}

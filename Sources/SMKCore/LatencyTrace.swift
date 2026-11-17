@@ -55,6 +55,21 @@ struct LatencyTrace {
     /// so the resume gap is not counted as a period.
     mutating func resync() { hasLast = false }
 
+    /// Per scan, before the send: arms the press edge only while a transition
+    /// toward pressed is pending (raw down, debounced still up). A pending
+    /// release never arms.
+    mutating func observeScan(raw: KeyBitset, clean: KeyBitset, nowUs: UInt32) {
+        if raw.hasPositionNotIn(clean) { rawEdgeSeen(nowUs: nowUs) }
+    }
+
+    /// Per scan, after the send attempt: disarms the edge when raw has
+    /// returned to the debounced state and no report is waiting to go out
+    /// (a rejected glitch). A press that completed was already recorded by
+    /// `reportSent`; one whose send was refused stays armed (`sendPending`).
+    mutating func scanFinished(raw: KeyBitset, clean: KeyBitset, sendPending: Bool) {
+        if raw == clean && !sendPending { edgePending = false }
+    }
+
     /// First scan start where raw != debounced; idempotent until `reportSent`.
     mutating func rawEdgeSeen(nowUs: UInt32) {
         if !edgePending {

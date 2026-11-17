@@ -152,7 +152,13 @@ func app_main_swift() {
     // The eager-press policy's sample counts are tuned for a 1 ms scan period;
     // the default ESP32-C6 build scans every 10 ms and keeps the symmetric
     // 5-sample debounce exactly as before (see smkScanIsFast in ScanTiming.swift).
+    // SMK_SYMMETRIC_DEBOUNCE (CMake -DSMK_EAGER_DEBOUNCE=OFF on the ARM ports) forces the
+    // symmetric policy at any scan period.
+    #if SMK_SYMMETRIC_DEBOUNCE
+    let debouncePolicy: DebouncePolicy = .symmetric()
+    #else
     let debouncePolicy: DebouncePolicy = smkScanIsFast ? .eager : .symmetric()
+    #endif
     var debouncer = DebouncedMatrix(totalKeys: cfg.rowPins.count * cfg.colPins.count, policy: debouncePolicy)
     var engine = LayerEngine()
     var report = HIDReport()
@@ -347,7 +353,7 @@ func app_main_swift() {
         let rawScan = matrix.scan()
         let cleanScan = debouncer.update(rawScan: rawScan)
         #if SMK_LATENCY_TRACE
-        if rawScan != cleanScan { smkLatencyStats.rawEdgeSeen(nowUs: t0) }
+        smkLatencyStats.observeScan(raw: rawScan, clean: cleanScan, nowUs: t0)
         #endif
 
         let result = processKeyEvents(
@@ -436,8 +442,14 @@ func app_main_swift() {
             }
         }
 
+        #if SMK_LATENCY_TRACE
+        smkLatencyStats.scanFinished(raw: rawScan, clean: cleanScan,
+                                     sendPending: report != lastSentReport || currentMode != lastSentMode)
+        #endif
+
         #if SMK_IDLE_SCAN
         let nowTick = smkNowTick()
+        smkBleIdleLatencyRetry(nowTick: nowTick)
         if idleTickReached(now: nowTick, deadline: nextBatteryPollTick) {
             pollBatteryLevel()
             nextBatteryPollTick = nowTick &+ smkFreeRtosTicks(ms: smkBatteryPollActiveMs)
