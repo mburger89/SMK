@@ -9,7 +9,7 @@ cd "$(dirname "$0")/.."
 NOTES=docs/superpowers/notes/swift64-sizes.md
 ALL=(esp32c6 pico pico_w pico2 pico2_w smk_kbd_rp2040 nrf52840dk feather_nrf52840 samd21 stm32f4 stm32wb)
 TARGETS=("${ALL[@]}")
-LABEL="$(git rev-parse --short HEAD)"; BASELINE=""; CHECK_POLLS=0; SYMBASE=0
+LABEL="$(git rev-parse --short HEAD)"; BASELINE=""; CHECK_POLLS=0; SYMBASE=0; ESP_SIZE=0
 # Row the +2 % size check compares against: recorded after the key-latency work (2026-11-16) on the
 # SDK commits pinned in CLAUDE.md (Prerequisites → "Pinned SDK versions"):
 # the October 6.4-baseline row was measured on unrecorded SDK checkouts.
@@ -22,6 +22,7 @@ while [ $# -gt 0 ]; do
     --only) IFS=, read -r -a TARGETS <<< "$2"; shift 2 ;;
     --check-polls) CHECK_POLLS=1; shift ;;
     --symbols-baseline) SYMBASE=1; shift ;;
+    --esp-size) ESP_SIZE=1; shift ;;   # also build esp32c6 with tools/sdkconfig.size; informational row
     *) echo "unknown arg $1" >&2; exit 2 ;;
   esac
 done
@@ -41,6 +42,17 @@ elf_of() {
     nrf52840dk|feather_nrf52840) echo build_gate/$1/smk_nrf52840 ;;
     *) echo build_gate/$1/smk_$1 ;;
   esac
+}
+# Real static SRAM: ALLOC sections whose address is in RAM (ARM: 0x2xxxxxxx; esp32c6: .dram0.* —
+# not .flash_rodata_dummy, which `size -B` counts as 512 KB of bss). Informational only: the gated
+# "ram" figure stays data+bss so rows stay comparable. On RP2040/RP2350 it includes the .data
+# section that `size -B` files under text (it is flagged READONLY,CODE).
+sram_of() {
+  if [ "$1" = esp32c6 ]; then
+    "$(tool_of "$1" size)" -A "$(elf_of "$1")" | awk '$1 ~ /^\.dram0\./ {s += $2} END {print s + 0}'
+  else
+    "$(tool_of "$1" size)" -A "$(elf_of "$1")" | awk '$3 >= 536870912 && $3 < 805306368 {s += $2} END {print s + 0}'
+  fi
 }
 tool_of() { if [ "$1" = esp32c6 ]; then echo "$ESPBIN/riscv32-esp-elf-$2"; else echo "$ARM/arm-none-eabi-$2"; fi; }
 
@@ -72,7 +84,7 @@ for i in "${!TARGETS[@]}"; do
     FLASH[$i]=$f; RAM[$i]=$r
     "$(tool_of "$t" nm)" -g --defined-only "$elf" | awk '{print $NF}' | sort > "build_gate/$t/symbols.txt"
     [ $SYMBASE = 1 ] && cp "build_gate/$t/symbols.txt" "docs/superpowers/notes/symbols-$t.txt"
-    echo "PASS build $t  flash=$f ram=$r"
+    echo "PASS build $t  flash=$f ram=$r sram=$(sram_of "$t")"
   else
     echo "FAIL build $t  (see build_gate/$t.log)"; fail=1; FLASH[$i]=FAIL; RAM[$i]=FAIL
   fi
@@ -154,6 +166,23 @@ if [ $CHECK_POLLS = 1 ]; then
   done < tools/poll_functions.txt
 fi
 
+if [ $ESP_SIZE = 1 ]; then
+  # Informational: esp32c6 with the opt-in size overlay (never size-checked, never fails the gate
+  # on size). Hermetic for the same reason as the default esp32c6 build.
+  d=build_gate/esp32c6_size; rm -rf "$d"
+  if ( . "$HOME/.espressif/v6.0.1/esp-idf/export.sh" >/dev/null
+       idf.py -B "$d" -DIDF_TARGET=esp32c6 -DSDKCONFIG="$PWD/$d/sdkconfig" \
+         -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;tools/sdkconfig.size" build ) >"$d.log" 2>&1; then
+    read -r ef er < <("$ESPBIN/riscv32-esp-elf-size" -B "$d/my_swift_keyboard.elf" | awk 'NR==2 {print $1+$2, $2+$3}')
+    esram=$("$ESPBIN/riscv32-esp-elf-size" -A "$d/my_swift_keyboard.elf" | awk '$1 ~ /^\.dram0\./ {s += $2} END {print s + 0}')
+    echo "INFO esp32c6 size overlay  flash=$ef ram=$er sram=$esram"
+    ESP_SIZE_ROW="| $LABEL-esp-size | $ef/$er |"
+    for _ in 2 3 4 5 6 7 8 9 10 11; do ESP_SIZE_ROW="$ESP_SIZE_ROW - |"; done
+  else
+    echo "FAIL esp32c6 size overlay build (see $d.log)"; fail=1
+  fi
+fi
+
 # Rows always use the canonical 11-column order; targets not built this run are "-".
 if [ ! -f "$NOTES" ]; then
   { echo "# Swift 6.4 adoption — gate sizes"; echo; echo "flash = text+data, ram = data+bss (bytes). Cells: flash/ram."; echo
@@ -167,6 +196,7 @@ for t in "${ALL[@]}"; do
   row="$row $cell |"
 done
 echo "$row" >> "$NOTES"
+[ -n "${ESP_SIZE_ROW:-}" ] && echo "$ESP_SIZE_ROW" >> "$NOTES"
 
 if [ -z "$BASELINE" ]; then
   base=$(grep "^| $AGAINST |" "$NOTES" | head -1 || true)
