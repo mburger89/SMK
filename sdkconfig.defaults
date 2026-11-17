@@ -43,3 +43,10 @@ CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
 # and with CONFIG_SMK_FAST_SCAN the 1 ms scan period needs it. A stale local
 # ./sdkconfig that still holds 100 degrades to a 10 ms scan (with a warning).
 CONFIG_FREERTOS_HZ=1000
+
+# BLE low-power clock for the (opt-in) light-sleep power mode. No 32 kHz
+# crystal is possible on the smk_kbd PCB (its pins are matrix rows), and the
+# RTC-slow-clock choice supports no connections, so the main XTAL is
+# mandatory. Already the IDF default; pinned so a default change cannot
+# silently drop connections once SMK_PM_MODE_LIGHT_SLEEP is on. Inert otherwise.
+CONFIG_BT_LE_LP_CLK_SRC_MAIN_XTAL=y

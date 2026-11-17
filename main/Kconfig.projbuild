@@ -118,4 +118,93 @@ menu "SMK Keyboard Configuration"
             and B (first raw contact to the same point), in microseconds.
             Output goes through kb_log (the serial console on ESP32-C6).
 
+    config SMK_IDLE_SCAN
+        bool "Slow the key scan down when idle (EXPERIMENTAL)"
+        default n
+        help
+            After SMK_IDLE_AFTER_MS without any key activity the firmware stops
+            the per-column matrix scan and instead probes "is any key down"
+            with one read every SMK_IDLE_PROBE_MS. Any key returns it to
+            full-rate scanning on the next probe. Costs at most one probe
+            period of extra latency on the first key after a pause. Also makes
+            the battery notification change-only and the battery poll
+            deadline-based.
+            Not yet verified on real hardware.
+
+    config SMK_IDLE_AFTER_MS
+        int "Idle after (ms)"
+        depends on SMK_IDLE_SCAN
+        range 500 60000
+        default 3000
+
+    config SMK_IDLE_PROBE_MS
+        int "Idle probe period (ms)"
+        depends on SMK_IDLE_SCAN
+        range 1 50
+        default 4
+        help
+            Rounded up to whole FreeRTOS ticks. Ignored when
+            SMK_PM_MODE_LIGHT_SLEEP is on (wake is interrupt driven).
+
+    config SMK_BLE_IDLE_LATENCY
+        int "BLE peripheral latency while idle (0 = leave the link alone)"
+        depends on SMK_IDLE_SCAN
+        range 0 30
+        default 0
+        help
+            While idle the firmware asks the host to let the keyboard skip up
+            to this many connection events (interval unchanged); the request
+            is max(link's latency, this). Saves radio receive time. If the
+            controller does not wake early for a new keypress the first key
+            after idle can take up to (latency+1) connection intervals. Set 0
+            if that is measurable.
+
+    choice SMK_PM_MODE
+        prompt "ESP-IDF power management (EXPERIMENTAL)"
+        depends on SMK_IDLE_SCAN && !SMK_HAS_WIRED_BRIDGE && !SMK_HAS_RGB_BACKLIGHT
+        default SMK_PM_MODE_NONE
+        help
+            NONE: default, no ESP-IDF power management.
+            DFS: CPU drops to 40 MHz when nothing needs 160 MHz.
+            LIGHT_SLEEP: DFS + tickless idle + BLE modem sleep + automatic
+            light sleep with wake on any key. Light sleep disables
+            USB-Serial-JTAG while sleeping (ESP32-C6 hardware limit). To
+            recover a board that no longer enumerates: hold BOOT (IO9), tap
+            RESET (EN), release BOOT, then flash; ROM download mode does not
+            use the application's USB stack. Not hardware-verified.
+
+        config SMK_PM_MODE_NONE
+            bool "None"
+
+        config SMK_PM_MODE_DFS
+            bool "Dynamic frequency scaling only"
+            select PM_ENABLE
+
+        config SMK_PM_MODE_LIGHT_SLEEP
+            bool "DFS + automatic light sleep + BLE sleep (wake on key)"
+            select PM_ENABLE
+            select FREERTOS_USE_TICKLESS_IDLE
+            select BT_LE_SLEEP_ENABLE
+            select BT_LE_LP_CLK_SRC_MAIN_XTAL
+            # bt.c: BLE light sleep needs MAC/baseband power-down on chips with
+            # the PM retention clock bug (the C6 is one).
+            select ESP_PHY_MAC_BB_PD
+    endchoice
+
+    config SMK_PM_LIGHT_SLEEP_ALLOW_USB
+        bool "Allow light sleep while USB is connected (breaks serial monitor)"
+        depends on SMK_PM_MODE_LIGHT_SLEEP
+        default n
+        help
+            Off (default): while a USB host is connected the chip never
+            light-sleeps, so flashing and the serial monitor keep working.
+            On: sleeps regardless; USB-Serial-JTAG drops out. Required for
+            measuring sleep current through a USB power meter. Recovery:
+            BOOT + RESET as described above.
+
+    config SMK_PM_LIGHT_SLEEP_USB_GUARD
+        bool
+        default y if SMK_PM_MODE_LIGHT_SLEEP && !SMK_PM_LIGHT_SLEEP_ALLOW_USB
+        select USJ_NO_AUTO_LS_ON_CONNECTION
+
 endmenu

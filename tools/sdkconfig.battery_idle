@@ -1,0 +1,3 @@
+# smk_kbd battery overlay B1: idle scan + BLE idle latency 9.
+CONFIG_SMK_IDLE_SCAN=y
+CONFIG_SMK_BLE_IDLE_LATENCY=9

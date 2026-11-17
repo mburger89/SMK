@@ -1,0 +1,4 @@
+# smk_kbd battery overlay: B1 + DFS + light sleep (USB guard on: stays flashable).
+CONFIG_SMK_IDLE_SCAN=y
+CONFIG_SMK_BLE_IDLE_LATENCY=9
+CONFIG_SMK_PM_MODE_LIGHT_SLEEP=y

@@ -205,13 +205,21 @@ private func smkGapListenerCb(_ event: UnsafeMutablePointer<ble_gap_event>?, _ a
         }
     case BLE_GAP_EVENT_DISCONNECT:
         smkBleConnHandle = 0xFFFF
+        #if SMK_IDLE_SCAN
+        smkBleIdleLatencyReset()
+        #endif
     case BLE_GAP_EVENT_CONN_UPDATE:
+        // Not under light sleep: kb_log goes through the console, and printing
+        // into a sleeping or host-less USB-Serial-JTAG can block (4.7). The
+        // idle transitions also fire this event.
+        #if !SMK_PM_LIGHT_SLEEP
         if event.pointee.conn_update.status == 0 {
             var desc = ble_gap_conn_desc()
             if ble_gap_conn_find(event.pointee.conn_update.conn_handle, &desc) == 0 {
                 logBleConn(interval: desc.conn_itvl, latency: desc.conn_latency)
             }
         }
+        #endif
     default:
         break
     }

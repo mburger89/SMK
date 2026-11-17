@@ -198,6 +198,12 @@ func app_main_swift() {
     initBatteryMonitor()
     #endif
 
+    // ESP-IDF power management (EXPERIMENTAL, default off): after the BLE
+    // transport and the matrix pins exist. See IdlePower.swift.
+    #if SMK_PM_DFS
+    smkPowerInit(rowPins: cfg.rowPins, colPins: cfg.colPins)
+    #endif
+
     // Initialize Wired Link — nil unless this board actually has a wired
     // link (the CH9350 bridge per Kconfig SMK_HAS_WIRED_BRIDGE on ESP32-C6;
     // native USB everywhere else). The smk_kbd board doesn't have the
@@ -295,11 +301,43 @@ func app_main_swift() {
     // just waste ADC conversion time for no benefit. Counted in scans of the
     // shared scan period: smkBatteryPollIntervalMs (20 s) is 2000 scans at the
     // default 10 ms and 20000 at 1 ms.
+    #if SMK_IDLE_SCAN
+    // Under the idle scan iterations stop being a clock (the loop idles, and
+    // may block), so the poll is a FreeRTOS-tick deadline instead.
+    var nextBatteryPollTick = smkNowTick() &+ smkFreeRtosTicks(ms: smkBatteryPollActiveMs)
+    let probe = IdleProbe(rowPins: cfg.rowPins, colPins: cfg.colPins, colsAreDriven: cfg.colsAreDriven)
+    var idle = IdlePolicy(nowTick: smkNowTick(),
+                          idleAfterTicks: smkFreeRtosTicks(ms: Int(CONFIG_SMK_IDLE_AFTER_MS)))
+    #else
     let batteryPollIntervalScans = smkScans(forMs: smkBatteryPollIntervalMs)
     var scansSinceLastBatteryPoll = 0
     #endif
+    #endif
 
     while true {
+        #if SMK_IDLE_SCAN
+        if idle.isIdle {
+            // Nobody is typing: one "any key down" read instead of the full
+            // matrix scan. A hit leaves idle and falls through to a normal
+            // full scan this very iteration. `continue` skips smk_scan_idle()
+            // on purpose: the idle wait owns the pacing, and the first
+            // smk_scan_idle() after leaving idle resyncs by itself.
+            let now = smkNowTick()
+            if !probe.anyKeyPressed(leaveColumnsHigh: smkProbeLeavesColumnsHigh) {
+                if idleTickReached(now: now, deadline: nextBatteryPollTick) {
+                    pollBatteryLevel()
+                    nextBatteryPollTick = now &+ smkFreeRtosTicks(ms: smkBatteryPollIdleMs)
+                }
+                smkIdleWait(untilTick: nextBatteryPollTick)
+                continue
+            }
+            _ = idle.update(activity: true, nowTick: now)
+            smkOnLeftIdle(probe)
+            #if SMK_LATENCY_TRACE
+            smkLatencyStats.resync()
+            #endif
+        }
+        #endif
         #if SMK_LATENCY_TRACE
         let t0 = smk_now_us()
         smkLatencyStats.scanStarted(nowUs: t0)
@@ -395,7 +433,24 @@ func app_main_swift() {
             }
         }
 
-        #if SMK_TARGET_ESP32C6
+        #if SMK_IDLE_SCAN
+        let nowTick = smkNowTick()
+        if idleTickReached(now: nowTick, deadline: nextBatteryPollTick) {
+            pollBatteryLevel()
+            nextBatteryPollTick = nowTick &+ smkFreeRtosTicks(ms: smkBatteryPollActiveMs)
+        }
+        // Activity: any contact (raw or debounced, so a release still being
+        // debounced counts), a macro, a key transition, or a report the
+        // transport has not accepted yet. Idle is only entered with nothing
+        // down and the empty report already sent, so no key can stick, and
+        // the debouncer (all counters 0 then) can be skipped while idle.
+        let activity = rawScan.any || cleanScan.any || macroPlayer.isActive
+            || !result.transitions.isEmpty || report != lastSentReport
+            || lastSentReport != HIDReport() || currentMode != lastSentMode
+        if idle.update(activity: activity, nowTick: nowTick) == .enteredIdle {
+            smkOnEnteredIdle()
+        }
+        #elseif SMK_TARGET_ESP32C6
         scansSinceLastBatteryPoll += 1
         if scansSinceLastBatteryPoll >= batteryPollIntervalScans {
             scansSinceLastBatteryPoll = 0

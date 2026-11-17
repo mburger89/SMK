@@ -31,6 +31,12 @@
 #include "esp_adc/adc_cali.h"
 #include "esp_adc/adc_cali_scheme.h"
 
+// ESP-IDF power management (IdlePower.swift, SMK_PM_MODE_DFS/LIGHT_SLEEP only):
+// imported only when PM is configured in, so a default build sees nothing new.
+#if CONFIG_PM_ENABLE
+#include "esp_pm.h"
+#endif
+
 // Wired HID (UART1 -> CH9350L bridge, smk_kbd board) is implemented
 // directly in Swift for this target — see WiredHidUart.swift. No C
 // prototypes here for init_wired_link/send_wired_report: nothing outside

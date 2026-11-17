@@ -134,5 +134,23 @@ func pollBatteryLevel() {
     let clampedMv = min(max(vbatMv, batteryEmptyMv), batteryFullMv)
     let percent = (clampedMv - batteryEmptyMv) * 100 / (batteryFullMv - batteryEmptyMv)
 
+    #if SMK_IDLE_SCAN
+    // Change-only, with a refresh every 10th poll so a host that missed one
+    // notification does not show a stale level for long. Each notification is
+    // a radio TX, and in idle a wake-up.
+    if percent != lastNotifiedPercent || pollsSinceNotify >= 9 {
+        lastNotifiedPercent = percent
+        pollsSinceNotify = 0
+        smk_ble_set_battery_level(UInt8(percent))
+    } else {
+        pollsSinceNotify += 1
+    }
+    #else
     smk_ble_set_battery_level(UInt8(percent))
+    #endif
 }
+
+#if SMK_IDLE_SCAN
+private var lastNotifiedPercent: Int32 = -1
+private var pollsSinceNotify = 0
+#endif

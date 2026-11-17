@@ -1,0 +1,3 @@
+# smk_kbd battery overlay: idle scan on, no BLE idle latency, no PM (A/B baseline for the latency knob).
+CONFIG_SMK_IDLE_SCAN=y
+CONFIG_SMK_BLE_IDLE_LATENCY=0

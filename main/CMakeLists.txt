@@ -25,6 +25,7 @@ set(swift_srcs
     "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/SMKCore/LEDChain.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/SMKCore/KeymapProtocol.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/SMKCore/LedPixelBuffer.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/SMKCore/IdlePolicy.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/smk/GPIORegisters.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/smk/RGBLighting.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/smk/GPIOInit.swift"
@@ -34,6 +35,7 @@ set(swift_srcs
     "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/smk/WiredHidUart.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/smk/LedStripDriverRMT.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/smk/BleHelper.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/smk/IdlePower.swift"
 )
 
 set(c_srcs
@@ -43,7 +45,7 @@ set(c_srcs
 # Register C sources and linker fragment
 idf_component_register(SRCS ${c_srcs}
                        INCLUDE_DIRS "../Sources/smk" "../Sources/components"
-                       REQUIRES esp_hid nvs_flash bt driver esp_event esp_driver_uart esp_driver_gpio esp_driver_rmt esp_adc
+                       REQUIRES esp_hid nvs_flash bt driver esp_event esp_driver_uart esp_driver_gpio esp_driver_rmt esp_adc esp_pm
                        LDFRAGMENTS "linker.lf")
 
 # --- Swift Compilation Step ---
@@ -112,6 +114,7 @@ set(include_dirs
     "${idf_p}/components/esp_driver_gpio/include"
     "${idf_p}/components/esp_timer/include"
     "${idf_p}/components/esp_adc/include"
+    "${idf_p}/components/esp_pm/include"
     "${idf_p}/components/esp_adc/esp32c6/include"
     "${idf_p}/components/esp_hal_ana_conv/include"
     # NimBLE + NVS — Bridging.h imports host/ble_hs.h, services/gap/
@@ -210,6 +213,15 @@ if(CONFIG_SMK_FAST_SCAN)
 endif()
 if(CONFIG_SMK_BLE_FAST_CONN_PARAMS)
     list(APPEND smk_config_swift_defs "-DSMK_BLE_FAST_CONN_PARAMS")
+endif()
+if(CONFIG_SMK_IDLE_SCAN)
+    list(APPEND smk_config_swift_defs "-DSMK_IDLE_SCAN")
+endif()
+if(CONFIG_SMK_PM_MODE_DFS OR CONFIG_SMK_PM_MODE_LIGHT_SLEEP)
+    list(APPEND smk_config_swift_defs "-DSMK_PM_DFS")
+endif()
+if(CONFIG_SMK_PM_MODE_LIGHT_SLEEP)
+    list(APPEND smk_config_swift_defs "-DSMK_PM_LIGHT_SLEEP")
 endif()
 if(CONFIG_SMK_LATENCY_TRACE)
     list(APPEND smk_config_swift_defs "-DSMK_LATENCY_TRACE")

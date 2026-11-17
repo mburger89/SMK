@@ -1,0 +1,5 @@
+# smk_kbd battery overlay B4: light sleep with USB allowed (needed to measure sleep on a USB meter; breaks the serial monitor).
+CONFIG_SMK_IDLE_SCAN=y
+CONFIG_SMK_BLE_IDLE_LATENCY=9
+CONFIG_SMK_PM_MODE_LIGHT_SLEEP=y
+CONFIG_SMK_PM_LIGHT_SLEEP_ALLOW_USB=y
