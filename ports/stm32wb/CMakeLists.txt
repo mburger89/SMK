@@ -59,9 +59,12 @@ add_compile_options(${C_ASM_FLAGS})
 # section per object file, so --gc-sections could only drop whole files. C/ASM only: Swift is
 # compiled by its own custom command with its own flags.
 add_compile_options("$<$<COMPILE_LANGUAGE:C,ASM>:-Os;-ffunction-sections;-fdata-sections>")
+# newlib-nano: smaller printf/malloc/reent. Compile and link both, so C sees nano's newlib.h.
+# (No %f/%lld in newlib printf; nothing on these ports uses either.)
+add_compile_options("$<$<COMPILE_LANGUAGE:C,ASM>:--specs=nano.specs>")
 # --specs=nosys.specs: same real finding from the STM32F4 port's Task 1 —
 # apply it from the start here.
-add_link_options(${C_ASM_FLAGS} --specs=nosys.specs -nostartfiles -Wl,--gc-sections)
+add_link_options(${C_ASM_FLAGS} --specs=nano.specs --specs=nosys.specs -nostartfiles -Wl,--gc-sections)
 
 # ---------------------------------------------------------------------------
 # Swift toolchain discovery — shared finder, see cmake/FindEmbeddedSwiftc.cmake
