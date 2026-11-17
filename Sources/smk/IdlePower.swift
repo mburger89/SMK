@@ -53,7 +53,7 @@ struct IdleProbe {
     /// key pulls its column LOW. `leaveColumnsHigh` keeps the lines driven
     /// afterwards (light sleep needs them driven while the chip sleeps).
     /// @inline(never) keeps it a distinct symbol that must still call the
-    /// settle delay (checked by hand on the idle overlay build, not in the gate).
+    /// settle delay (`--check-polls` checks it on the esp32c6_idle overlay build).
     @inline(never)
     func anyKeyPressed(leaveColumnsHigh: Bool) -> Bool {
         if colsAreDriven {
@@ -87,17 +87,27 @@ let smkProbeLeavesColumnsHigh = false
 // BLE idle latency: peripheral latency only, never the interval
 // ---------------------------------------------------------------------------
 
+/// The idle latency is in force (or its restore is still outstanding).
 private var smkBleIdleLatencyApplied = false
+/// Restoring the active latency was refused (e.g. BLE_HS_EALREADY while the
+/// host is already updating); retried from the main loop.
+private var smkBleRestorePending = false
+private var smkBleRestoreLastTry: UInt32 = 0
 private var smkBleActiveLatency: UInt16 = 0
+
+/// Minimum spacing of restore retries.
+private let smkBleRestoreRetryMs = 100
 
 /// The link was dropped: forget any idle-latency state.
 func smkBleIdleLatencyReset() {
     smkBleIdleLatencyApplied = false
+    smkBleRestorePending = false
 }
 
-private func smkBleRequestLatency(_ latency: UInt16) {
+/// True when `ble_gap_update_params` accepted the request (rc 0).
+private func smkBleRequestLatency(_ latency: UInt16) -> Bool {
     var desc = ble_gap_conn_desc()
-    guard ble_gap_conn_find(smkBleConnHandle, &desc) == 0 else { return }
+    guard ble_gap_conn_find(smkBleConnHandle, &desc) == 0 else { return false }
     var params = ble_gap_upd_params()
     params.itvl_min = desc.conn_itvl
     params.itvl_max = desc.conn_itvl
@@ -108,27 +118,52 @@ private func smkBleRequestLatency(_ latency: UInt16) {
     params.supervision_timeout = UInt16(min(3200, max(UInt32(desc.supervision_timeout), needed)))
     params.min_ce_len = 0
     params.max_ce_len = 0
-    // Result ignored: the host may refuse or already be updating; the link
-    // simply keeps its current parameters then.
-    _ = ble_gap_update_params(smkBleConnHandle, &params)
+    return ble_gap_update_params(smkBleConnHandle, &params) == 0
 }
 
 /// Called once per idle entry (true) and once per idle exit (false), from the
-/// main task.
+/// main task. The applied state only changes when the request was accepted;
+/// a refused restore is retried by `smkBleIdleLatencyRetry`.
 func smkBleSetIdleLatency(_ idle: Bool) {
     let idleLatency = UInt16(CONFIG_SMK_BLE_IDLE_LATENCY)
     guard idleLatency != 0, smkBleConnHandle != 0xFFFF else { return }
     var desc = ble_gap_conn_desc()
     if idle {
+        // Idle again while a restore was outstanding: the idle latency is
+        // still the one in force and wanted.
+        smkBleRestorePending = false
         guard !smkBleIdleLatencyApplied,
               ble_gap_conn_find(smkBleConnHandle, &desc) == 0 else { return }
-        smkBleActiveLatency = desc.conn_latency
-        smkBleIdleLatencyApplied = true
-        smkBleRequestLatency(max(smkBleActiveLatency, idleLatency))
+        let active = desc.conn_latency
+        if smkBleRequestLatency(max(active, idleLatency)) {
+            smkBleActiveLatency = active
+            smkBleIdleLatencyApplied = true
+        }
     } else {
         guard smkBleIdleLatencyApplied else { return }
+        if smkBleRequestLatency(smkBleActiveLatency) {
+            smkBleIdleLatencyApplied = false
+            smkBleRestorePending = false
+        } else {
+            smkBleRestorePending = true
+            smkBleRestoreLastTry = smkNowTick()
+        }
+    }
+}
+
+/// From the main loop on active iterations: retry a refused restore, at most
+/// once per `smkBleRestoreRetryMs`.
+func smkBleIdleLatencyRetry(nowTick: UInt32) {
+    guard smkBleRestorePending else { return }
+    guard smkBleConnHandle != 0xFFFF else {
+        smkBleIdleLatencyReset()
+        return
+    }
+    guard nowTick &- smkBleRestoreLastTry >= smkFreeRtosTicks(ms: smkBleRestoreRetryMs) else { return }
+    smkBleRestoreLastTry = nowTick
+    if smkBleRequestLatency(smkBleActiveLatency) {
         smkBleIdleLatencyApplied = false
-        smkBleRequestLatency(smkBleActiveLatency)
+        smkBleRestorePending = false
     }
 }
 
@@ -260,6 +295,13 @@ func smkOnEnteredIdle() {
 
 func smkOnLeftIdle(_ probe: IdleProbe) {
     probe.releaseColumns()
+    // Pacing restarts from the current tick (otherwise xTaskDelayUntil sees a
+    // stale wake time and returns at once, or blocks for ages after a wrap).
+    smk_scan_resync()
+    #if SMK_PM_LIGHT_SLEEP
+    // A row interrupt may have notified the task after the wait returned.
+    _ = ulTaskGenericNotifyTake(0, 1, 0)
+    #endif
     #if SMK_PM_DFS
     smkPmAcquireActive()
     #endif

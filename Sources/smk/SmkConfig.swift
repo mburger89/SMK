@@ -75,6 +75,11 @@ func smk_now_ms() -> UInt32 { UInt32(truncatingIfNeeded: esp_timer_get_time() / 
 private var smkLastWake: TickType_t = 0
 private var smkLastWakeValid = false
 
+/// Forget the last wake time: the next `smk_scan_idle()` re-seeds from the
+/// current tick and waits one full period. Called when the loop resumes after
+/// sitting idle on purpose.
+func smk_scan_resync() { smkLastWakeValid = false }
+
 /// Sleeps until the next scan is due: `smkScanPeriodUs` after the previous
 /// one, drift-free (xTaskDelayUntil). The delay in ticks is derived from the
 /// real CONFIG_FREERTOS_HZ. SMK_FAST_SCAN with HZ != 1000 is rejected at
