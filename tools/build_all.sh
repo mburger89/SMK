@@ -37,7 +37,7 @@ GCC=(-DCMAKE_C_COMPILER=$ARM/arm-none-eabi-gcc -DCMAKE_CXX_COMPILER=$ARM/arm-non
 
 elf_of() {
   case $1 in
-    esp32c6) echo build_gate/$1/my_swift_keyboard.elf ;;
+    esp32c6|esp32c6_idle) echo build_gate/$1/my_swift_keyboard.elf ;;
     pico|pico_w|pico2|pico2_w|smk_kbd_rp2040) echo build_gate/$1/smk_rp2040.elf ;;
     nrf52840dk|feather_nrf52840) echo build_gate/$1/smk_nrf52840 ;;
     *) echo build_gate/$1/smk_$1 ;;
@@ -54,7 +54,7 @@ sram_of() {
     "$(tool_of "$1" size)" -A "$(elf_of "$1")" | awk '$3 >= 536870912 && $3 < 805306368 {s += $2} END {print s + 0}'
   fi
 }
-tool_of() { if [ "$1" = esp32c6 ]; then echo "$ESPBIN/riscv32-esp-elf-$2"; else echo "$ARM/arm-none-eabi-$2"; fi; }
+tool_of() { if [ "$1" = esp32c6 ] || [ "$1" = esp32c6_idle ]; then echo "$ESPBIN/riscv32-esp-elf-$2"; else echo "$ARM/arm-none-eabi-$2"; fi; }
 
 build_one() {
   local t=$1 d=build_gate/$1
@@ -90,7 +90,36 @@ for i in "${!TARGETS[@]}"; do
   fi
 done
 
+# SysTick_Handler on the four SysTick ports (ports/common/SysTickClock.swift) must be our strong
+# definition: the startup files ship a weak default, and nm prints that as W. A W here means the
+# ms clock never ticks.
+for i in "${!TARGETS[@]}"; do
+  t=${TARGETS[$i]}
+  case $t in nrf52840dk|feather_nrf52840|stm32f4|stm32wb|samd21) ;; *) continue ;; esac
+  [ "${FLASH[$i]}" = FAIL ] && continue
+  ty=$("$(tool_of "$t" nm)" "$(elf_of "$t")" | awk '$NF=="SysTick_Handler" {print $2}')
+  if [ "$ty" = T ]; then echo "PASS systick $t SysTick_Handler is a strong definition"
+  else echo "FAIL systick $t SysTick_Handler nm type '${ty:-missing}', expected T (weak startup default linked?)"; fail=1; fi
+done
+
 if SMK_HOST_TESTS_ONLY=1 swift test >build_gate/swift-test.log 2>&1; then echo "PASS swift test"; else echo "FAIL swift test (build_gate/swift-test.log)"; fail=1; fi
+
+# The idle-scan overlay build for --check-polls: IdleProbe.anyKeyPressed exists only there, so the
+# default esp32c6 build never shows a dropped settle delay in it. Own dir, hermetic -DSDKCONFIG like
+# every other esp32c6 build here; not size-checked and never a row in the sizes table. Only when
+# esp32c6 is among the targets of this run.
+IDLE_BUILT=0
+if [ $CHECK_POLLS = 1 ]; then
+  for t in "${TARGETS[@]}"; do
+    [ "$t" = esp32c6 ] || continue
+    d=build_gate/esp32c6_idle; rm -rf "$d"
+    if ( . "$HOME/.espressif/v6.0.1/esp-idf/export.sh" >/dev/null
+         idf.py -B "$d" -DIDF_TARGET=esp32c6 -DSDKCONFIG="$PWD/$d/sdkconfig" \
+           -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;tools/sdkconfig.battery_idle" build ) >"$d.log" 2>&1
+    then IDLE_BUILT=1; echo "PASS build esp32c6_idle (poll-check overlay, not gated on size)"
+    else echo "FAIL build esp32c6_idle (see $d.log)"; fail=1; fi
+  done
+fi
 
 if [ $CHECK_POLLS = 1 ]; then
   # Entry forms (see tools/poll_functions.txt):
@@ -115,6 +144,7 @@ if [ $CHECK_POLLS = 1 ]; then
   }
   while IFS=: read -r t entry; do
     case "$t" in ''|\#*) continue ;; esac
+    [ "$t" = esp32c6_idle ] && [ $IDLE_BUILT = 0 ] && continue
     fn=${entry%%>*}; callee=""
     case "$entry" in *'>'*) callee=${entry#*>} ;; esac
     body=""; range=$(sym_range "$t" "$fn")
