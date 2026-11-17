@@ -32,6 +32,11 @@ flash = text+data, ram = data+bss (bytes). Cells: flash/ram.
 | phase4-own | 687976/545876 | 75888/3660 | 185508/8036 | 71128/3272 | 176284/7652 | 207192/6648 | 320040/12664 | 149316/7096 | 63436/11288 | 66248/5024 | 254604/13908 |
 | 6.4.2-phase4 | 687976/545876 | 75888/3660 | 185508/8036 | 71128/3272 | 176284/7652 | 207192/6648 | 320040/12664 | 149316/7096 | 63436/11288 | 66248/5024 | 254604/13908 |
 | 6.4.2-latency | 689398/545896 | 76112/3660 | 187300/8080 | 71272/3272 | 177924/7696 | 209216/6692 | 321280/12720 | 149836/7152 | 63972/11304 | 66800/5032 | 255644/13972 |
+| phase-battery | 689398/545896 | 76112/3660 | 187300/8080 | 71272/3272 | 177924/7696 | 209216/6692 | 321280/12720 | 149836/7152 | 63972/11304 | 66800/5032 | 255644/13972 |
+| 6.4.2-battery-idle | 690938/545920 | - | - | - | - | - | - | - | - | - | - |
+| 6.4.2-battery-dfs | 696250/578854 | - | - | - | - | - | - | - | - | - | - |
+| 6.4.2-battery-light | 719198/579232 | - | - | - | - | - | - | - | - | - | - |
+| 6.4.2-battery-light-usb | 718942/579208 | - | - | - | - | - | - | - | - | - | - |
 
 **2026-11-16, re-baseline.** The `6.4.2-check` and `6.4.2-sdk-2026-11-16` rows were built with Swift 6.4.2 on freshly re-cloned SDKs, now pinned in CLAUDE.md under Prerequisites → "Pinned SDK versions". The repo tree matched `phase3`. Five targets diverged from `phase3`, and none of it is Swift:
 - The Pico family (bundled TinyUSB) is byte-identical, so Swift 6.4.2 codegen didn't change.
@@ -46,3 +51,6 @@ The size gate compared against `6.4.2-sdk-2026-11-16` through Phase 4 (`tools/bu
 - `6.4.2-phase4` is the post-Phase-4 baseline (same tree and numbers as `phase4-own`). The size gate compares against it from now on, so the RAM headroom the linker fix created doesn't hide later growth.
 
 **2026-11-16, key latency (`6.4.2-latency` row; the gate run's `phase-latency` row, renamed).** 1 ms scan clock on the ARM ports, eager debounce, report FIFO / `send -> Bool`, BLE connection-parameter request (BTstack), SysTick clock, USB `bInterval` 1. All targets stayed within the +2 % limit against `6.4.2-phase4` (largest: pico_w flash +1,792 B = +0.97 %, smk_kbd_rp2040 flash +2,024 B = +0.98 %, pico2_w +1,640 B = +0.93 %). RAM grew by 0-64 B per target (static state: the pacer, the SysTick counter, the BTstack report queue). The trace is compiled out in these numbers (no `LatencyTrace`/`smkLatencyStats` symbol in any gate ELF). The size gate compares against `6.4.2-latency` from now on: every target's size moved here (busy loops deleted, SysTick and the queue added), so later items must not compare against `6.4.2-phase4`.
+
+
+**2026-11-17, smk_kbd battery (`phase-battery` row).** Idle scan, BLE idle latency, change-only battery notifications and the opt-in PM modes landed, all default off. The default gate build is byte-for-byte the same size on all eleven targets as `6.4.2-latency` (esp32c6 689398/545896): the new code is compiled out, so the `+2 %` check against `6.4.2-latency` measures nothing but that. The `6.4.2-battery-*` rows are informational (esp32c6 only, built by hand from `tools/sdkconfig.battery_{idle,dfs,light,light_usb}`, not gated): `idle` +1,540 B flash over default; `dfs` adds `esp_pm` (+5.3 KB flash, +33 KB RAM, which is mostly the IRAM/DRAM it pulls in); `light` adds tickless idle, BLE sleep, `ESP_PHY_MAC_BB_PD` (+23 KB flash over dfs). `light` and `light_usb` differ only by the USB-guard option. The idle probe symbol `$e9smk_swift9IdleProbeV13anyKeyPressed16leaveColumnsHighS2b_tF` was disassembled by hand on the `idle` overlay: it calls `$e9smk_swift0A11SettleDelayyyF` on both orientations, so the settle wait survived. Not added to `tools/poll_functions.txt` (the symbol does not exist in the default gate build).
