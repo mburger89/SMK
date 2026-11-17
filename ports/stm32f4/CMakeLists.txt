@@ -45,6 +45,10 @@ set(C_ASM_FLAGS
     -DHSE_VALUE=25000000U
 )
 add_compile_options(${C_ASM_FLAGS})
+# Size: vendored C (TinyUSB, BTstack, SDK glue) used to build at CMake's default -O0 with one
+# section per object file, so --gc-sections could only drop whole files. C/ASM only: Swift is
+# compiled by its own custom command with its own flags.
+add_compile_options("$<$<COMPILE_LANGUAGE:C,ASM>:-Os;-ffunction-sections;-fdata-sections>")
 # --specs=nosys.specs: newlib's always-fails syscall stubs (_exit/_sbrk/
 # _write/_read/_close/_lseek/_kill/_getpid/_fstat/_isatty). Needed once any
 # libc object pulls in __libc_init_array's transitive dependents — found via

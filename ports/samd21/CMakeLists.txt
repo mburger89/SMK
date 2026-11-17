@@ -45,8 +45,16 @@ set(C_ASM_FLAGS
     -mfloat-abi=soft
     -D__SAMD21G18A__
 )
-add_compile_options(${C_ASM_FLAGS} -ffunction-sections -fdata-sections)
+add_compile_options(${C_ASM_FLAGS})
+# Size: vendored C (TinyUSB, BTstack, SDK glue) used to build at CMake's default -O0 with one
+# section per object file, so --gc-sections could only drop whole files. C/ASM only: Swift is
+# compiled by its own custom command with its own flags.
+add_compile_options("$<$<COMPILE_LANGUAGE:C,ASM>:-Os;-ffunction-sections;-fdata-sections>")
 add_link_options(${C_ASM_FLAGS} --specs=nosys.specs -nostartfiles -Wl,--gc-sections)
+# platform_glue.c keeps -O0: dbg_delay() and the bring-up LED bit-blink probes are timing loops
+# whose duration IS the signal; at -Os they would run ~2-3x faster and change what is read off the LED.
+# (Source-level options come after directory-level ones, so this -O0 wins.)
+set_source_files_properties(platform/platform_glue.c PROPERTIES COMPILE_OPTIONS "-O0")
 
 # ---------------------------------------------------------------------------
 # Swift toolchain discovery — shared finder, see cmake/FindEmbeddedSwiftc.cmake

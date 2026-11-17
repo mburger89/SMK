@@ -78,6 +78,10 @@ set(C_ASM_FLAGS
     -D__START=main
 )
 add_compile_options(${C_ASM_FLAGS})
+# Size: vendored C (TinyUSB, BTstack, SDK glue) used to build at CMake's default -O0 with one
+# section per object file, so --gc-sections could only drop whole files. C/ASM only: Swift is
+# compiled by its own custom command with its own flags.
+add_compile_options("$<$<COMPILE_LANGUAGE:C,ASM>:-Os;-ffunction-sections;-fdata-sections>")
 add_link_options(${C_ASM_FLAGS} -nostartfiles -Wl,--gc-sections)
 
 # ---------------------------------------------------------------------------
