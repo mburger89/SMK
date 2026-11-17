@@ -198,6 +198,14 @@ if(CONFIG_SMK_BOARD_TEST_BOARD)
 endif()
 
 if(CONFIG_SMK_FAST_SCAN)
+    # Every constant derived from smkScanPeriodUs (factory-reset hold, battery
+    # poll, macro tick, eager debounce) assumes a real 1 ms scan; at a lower
+    # tick rate smk_scan_idle clamps to one tick and they would all be ~10x off.
+    if(NOT CONFIG_FREERTOS_HZ EQUAL 1000)
+        message(FATAL_ERROR "CONFIG_SMK_FAST_SCAN needs CONFIG_FREERTOS_HZ=1000 "
+            "(got '${CONFIG_FREERTOS_HZ}'): a stale sdkconfig? Delete it and reconfigure, "
+            "or turn SMK_FAST_SCAN off.")
+    endif()
     list(APPEND smk_config_swift_defs "-DSMK_FAST_SCAN")
 endif()
 if(CONFIG_SMK_BLE_FAST_CONN_PARAMS)

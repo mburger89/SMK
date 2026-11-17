@@ -108,7 +108,7 @@ idf.py build                 # compile Swift + C and link
 idf.py flash monitor         # flash to device and open serial monitor
 ```
 
-`sdkconfig.defaults` only fills symbols a local `sdkconfig` lacks, and the git-ignored root `./sdkconfig` is created once and then wins. It predates `CONFIG_FREERTOS_HZ=1000`, so after pulling the key-latency work delete `sdkconfig` and `sdkconfig.old` (they regenerate) and check `grep FREERTOS_HZ sdkconfig` says 1000; a stale 100 is survivable (the scan loop derives its tick delay from the real value and logs a warning when `SMK_FAST_SCAN` is on) but wastes the option. The size gate no longer reads the root file: `tools/build_all.sh` passes `-DSDKCONFIG=<build dir>/sdkconfig`.
+`sdkconfig.defaults` only fills symbols a local `sdkconfig` lacks, and the git-ignored root `./sdkconfig` is created once and then wins. It predates `CONFIG_FREERTOS_HZ=1000`, so after pulling the key-latency work delete `sdkconfig` and `sdkconfig.old` (they regenerate) and check `grep FREERTOS_HZ sdkconfig` says 1000; a stale 100 builds fine with the default 10 ms scan, but is a build error when `CONFIG_SMK_FAST_SCAN` is on (the 1 ms time constants would otherwise be ~10x off). The size gate no longer reads the root file: `tools/build_all.sh` passes `-DSDKCONFIG=<build dir>/sdkconfig`.
 
 The build compiles Swift via a custom command in `main/CMakeLists.txt` — it auto-discovers the swiftc toolchain from `~/Library/Developer/Toolchains/` or the `SWIFTC_PATH` env var.
 

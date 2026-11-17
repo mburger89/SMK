@@ -118,9 +118,9 @@ D2. ESP32-C6: `CONFIG_FREERTOS_HZ=1000` and pace with `xTaskDelayUntil` (drift-f
   git-ignored and already holds `CONFIG_FREERTOS_HZ=100`, and `tools/build_all.sh:53` runs `idf.py -B build_gate/esp32c6`
   which still reads the root `sdkconfig`. The builder must delete `sdkconfig` and `sdkconfig.old` once (they regenerate)
   and confirm `grep FREERTOS_HZ sdkconfig` says 1000. To make a stale config loud instead of silent, the firmware
-  compares `CONFIG_FREERTOS_HZ` (importable integer macro through Bridging.h's `sdkconfig.h`) with 1000 at boot, logs
-  a warning if different, and derives its delay in ticks from the real value (`max(1, HZ * period / 1_000_000)`), so
-  a stale config degrades to 10 ms scanning instead of misbehaving.
+  derives its delay in ticks from the real `CONFIG_FREERTOS_HZ` (`max(1, HZ * period / 1_000_000)`). A
+  `SMK_FAST_SCAN` build with HZ != 1000 is a build error (`main/CMakeLists.txt`): at HZ=100 the delay clamps to
+  10 ms while every constant derived from `smkScanPeriodUs` assumes 1 ms, so a degraded scan is not safe.
 
 D3. ARM ports: one shared Swift pacer (`ports/common/ScanIdle.swift`) over a real clock; cooperative `poll` function
 stays per port.

@@ -92,8 +92,8 @@ menu "SMK Keyboard Configuration"
             45 ms). On: 1 ms scan period, a press is reported on the 2nd
             agreeing sample (about 1.5 ms), release still needs 5 samples,
             plus a 5 ms per-key bounce lockout. Needs CONFIG_FREERTOS_HZ=1000
-            (set in sdkconfig.defaults); the firmware logs a warning and falls
-            back to a 10 ms scan if a stale sdkconfig still says 100.
+            (set in sdkconfig.defaults); the build fails with an error if a
+            stale sdkconfig still says 100.
             Not yet verified on real hardware: confirm no doubled or phantom
             letters before leaving it on.
 

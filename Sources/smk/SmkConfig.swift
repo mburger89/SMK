@@ -77,20 +77,15 @@ private var smkLastWakeValid = false
 
 /// Sleeps until the next scan is due: `smkScanPeriodUs` after the previous
 /// one, drift-free (xTaskDelayUntil). The delay in ticks is derived from the
-/// real CONFIG_FREERTOS_HZ, so a stale root `sdkconfig` still at HZ=100
-/// degrades to 10 ms scanning instead of misbehaving (and logs a warning
-/// when the 1 ms scan option is on). NimBLE and the CH9350 UART run in their
+/// real CONFIG_FREERTOS_HZ. SMK_FAST_SCAN with HZ != 1000 is rejected at
+/// build time (main/CMakeLists.txt), because every time constant derived
+/// from smkScanPeriodUs would otherwise be wrong. NimBLE and the CH9350 UART run in their
 /// own tasks, so there is nothing else to poll here.
 @c
 func smk_scan_idle() {
     let hz = TickType_t(CONFIG_FREERTOS_HZ)
     let ticks = max(1, hz * smkScanPeriodUs / 1_000_000)
     if !smkLastWakeValid {
-        #if SMK_FAST_SCAN
-        if CONFIG_FREERTOS_HZ != 1000 {
-            kb_log("WARNING: CONFIG_FREERTOS_HZ is not 1000 (stale sdkconfig?); scan period degraded")
-        }
-        #endif
         smkLastWake = xTaskGetTickCount()
         smkLastWakeValid = true
     }
