@@ -51,8 +51,8 @@
 // LE Device DB persistence: bonds live in btstack's flash-TLV-backed LE device
 // DB (le_device_db_tlv.c) over two flash banks (ports/common/BtstackFlashBank.swift
 // and ports/stm32wb/FlashBackend.swift; pages 109/110). If the flash backend is
-// disabled the TLV falls back to btstack_tlv_none and bonds do not survive a
-// reset. Same as BTstack's own WB55 port (port/btstack_config.h).
+// disabled the TLV falls back to btstack_tlv_none, whose get_tag always fails,
+// so bonding does not work at all (not even within one session). Same as BTstack's own WB55 port (port/btstack_config.h).
 #define NVM_NUM_DEVICE_DB_ENTRIES 16
 // Flash is ECC-protected in 8-byte double words, so a written word cannot be
 // reprogrammed: delete via a separate delete field written once from erased,

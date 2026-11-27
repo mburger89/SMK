@@ -66,12 +66,32 @@ func smk_btstack_tlv_setup(_ bankImpl: UnsafeRawPointer, _ bankContext: UnsafeMu
 @_extern(c, "smk_btstack_tlv_setup_none")
 func smk_btstack_tlv_setup_none()
 
+/// Keeps `scrub()`'s digest observable (an exported function reads it), so the
+/// compiler cannot drop the region reads, which have no other side effect.
+nonisolated(unsafe) private var bondScrubDigest: UInt8 = 0
+
+@c
+func smk_bond_scrub_digest() -> UInt8 { bondScrubDigest }
+
+/// Called from smk_btstack_tlv.c right after BTstack's TLV init with the bank
+/// BTstack is NOT using. Erases it unless blank, at boot, where no connection
+/// can make CPU2 refuse the erase. A later migration then finds its target
+/// blank and skips the runtime erase.
+@c
+func smk_bond_erase_spare_bank(_ bank: Int32) {
+    bondPair?.eraseIfNotBlank(bank: Int(bank))
+}
+
 /// Installs the global BTstack TLV. Call after `btstack_run_loop_init` and
 /// before `hci_init`/`sm_init`.
 @c
 func smk_bond_storage_init() {
     bondPair = FlashBankPair(backend: PlatformFlashBackend.bondRegion())
-    if bondPair != nil {
+    if let pair = bondPair {
+        // Read the whole region once BEFORE BTstack picks a bank: a backend
+        // that repairs ECC-torn pages on read (stm32wb) must do so now, since
+        // erasing the page of an already chosen bank would leave it headerless.
+        bondScrubDigest = pair.scrub()
         withUnsafePointer(to: &smkFlashBankVtable) { smk_btstack_tlv_setup(UnsafeRawPointer($0), nil) }
     } else {
         smk_btstack_tlv_setup_none()

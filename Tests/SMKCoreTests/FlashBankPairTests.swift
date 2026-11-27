@@ -43,6 +43,36 @@ import Testing
         #expect(out == Self.bytes(16, 0x55)) // untouched
     }
 
+    @Test func eraseIfNotBlankSkipsABlankBank() {
+        let fake = NorFlashFake(.init(programUnit: 8, eraseUnit: 4096, size: 8192))
+        let pair = FlashBankPair(backend: fake)!
+        pair.write(bank: 0, offset: 0, Self.bytes(8, 1).span)
+        #expect(pair.eraseIfNotBlank(bank: 1))
+        #expect(fake.erases == 0)
+        #expect(pair.eraseIfNotBlank(bank: 0))
+        #expect(fake.erases == 1 && fake.bytes[0] == 0xFF)
+        #expect(pair.eraseIfNotBlank(bank: 5)) // no such bank: nothing to do
+        #expect(fake.erases == 1)
+    }
+
+    @Test func eraseIfNotBlankReportsAFailedErase() {
+        let fake = NorFlashFake(.init(programUnit: 8, eraseUnit: 4096, size: 8192))
+        let pair = FlashBankPair(backend: fake)!
+        pair.write(bank: 1, offset: 4088, Self.bytes(8, 7).span)
+        fake.failFromOp = fake.opCount
+        #expect(!pair.eraseIfNotBlank(bank: 1))
+    }
+
+    @Test func scrubReadsEveryByteOnce() {
+        let fake = NorFlashFake(.init(programUnit: 8, eraseUnit: 4096, size: 8192))
+        let pair = FlashBankPair(backend: fake)!
+        pair.write(bank: 1, offset: 8, [1, 2, 4, 8, 16, 32, 64, 128].span)
+        // The 8184 untouched 0xFF bytes cancel in pairs; the written bytes XOR to 0xFF.
+        #expect(pair.scrub() == 0xFF)
+        pair.write(bank: 0, offset: 0, [3, 0, 0, 0, 0, 0, 0, 0].span)
+        #expect(pair.scrub() == 0xFC)
+    }
+
     @Test func eraseTouchesOnlyItsBank() {
         let fake = NorFlashFake(.init(programUnit: 8, eraseUnit: 4096, size: 8192))
         let pair = FlashBankPair(backend: fake)!

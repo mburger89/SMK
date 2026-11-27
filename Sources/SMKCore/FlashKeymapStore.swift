@@ -192,6 +192,30 @@ struct FlashBankPair<Backend: FlashBackend> {
         _ = backend.erase(offset: bank * Int(bankSize), length: Int(bankSize))
     }
 
+    /// Erases `bank` only if it is not already blank. BTstack's migration skips
+    /// its own erase when the target is blank, so a blank spare bank means the
+    /// next migration needs no runtime erase (which CPU2 may refuse while a
+    /// connection is up). Returns false only if an erase was needed and failed.
+    @discardableResult
+    func eraseIfNotBlank(bank: Int) -> Bool {
+        guard bank == 0 || bank == 1 else { return true }
+        let bs = Int(bankSize)
+        let blank = backend.withContents { isBlank($0, from: bank * bs, to: (bank + 1) * bs) }
+        return blank || backend.erase(offset: bank * bs, length: bs)
+    }
+
+    /// Reads the whole region once and folds it into an XOR. A backend whose
+    /// `withContents` repairs unreadable (ECC-torn) units does so during this
+    /// pass, before BTstack picks a bank. The caller must keep the result
+    /// observable so the reads are not optimised away.
+    func scrub() -> UInt8 {
+        backend.withContents { contents in
+            var x: UInt8 = 0
+            for i in 0..<contents.count { x ^= contents[i] }
+            return x
+        }
+    }
+
     func read(bank: Int, offset: Int, into out: UnsafeMutableRawBufferPointer) {
         guard bank == 0 || bank == 1, offset >= 0, offset + out.count <= Int(bankSize) else { return }
         let base = bank * Int(bankSize) + offset

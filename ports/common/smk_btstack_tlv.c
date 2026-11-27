@@ -17,17 +17,29 @@
 
 static btstack_tlv_flash_bank_t smk_tlv_context;
 
+// ports/common/BtstackFlashBank.swift
+extern void smk_bond_erase_spare_bank(int bank);
+
 // Bonds persist in two flash banks. Runs before sm_init(), so le_device_db_init
 // and SM's ER/IR key fetch both find the global TLV.
 void smk_btstack_tlv_setup(const hal_flash_bank_t *bank_impl, void *bank_context) {
     const btstack_tlv_t *tlv = btstack_tlv_flash_bank_init_instance(&smk_tlv_context, bank_impl, bank_context);
     btstack_tlv_set_instance(tlv, &smk_tlv_context);
     le_device_db_tlv_configure(tlv, &smk_tlv_context);
+    // Blank the bank BTstack is not using, now, while no connection exists
+    // (a runtime migration erase can be refused by CPU2 during one). BTstack
+    // skips its own erase when the migration target is already blank.
+    if (smk_tlv_context.current_bank == 0 || smk_tlv_context.current_bank == 1) {
+        smk_bond_erase_spare_bank(1 - smk_tlv_context.current_bank);
+    }
 }
 
-// Fallback when the flash backend is disabled or its region is invalid: bonds
-// work but do not survive a reset. A none-TLV is installed (rather than none
-// at all) because le_device_db_tlv dereferences its TLV unconditionally.
+// Fallback when the flash backend is disabled or its region is invalid: bonding
+// does NOT work at all. btstack_tlv_none's get_tag always returns 0 and
+// store_tag does nothing, so keys are not retained even within one session
+// (no RAM backend: it would cost 8 KB, and this path is only reached on a
+// misconfigured SFSA/region). A none-TLV is installed (rather than none at
+// all) because le_device_db_tlv dereferences its TLV unconditionally.
 void smk_btstack_tlv_setup_none(void) {
     const btstack_tlv_t *tlv = btstack_tlv_none_init_instance();
     btstack_tlv_set_instance(tlv, NULL);
