@@ -65,6 +65,10 @@ SECTIONS
     *(.glue_7)
     *(.glue_7t)
     *(.eh_frame)
+    /* Orphans that would otherwise be placed right after .isr_vector, i.e.
+       in sector 0, which is meant to hold the vector table and nothing else. */
+    KEEP(*(.swift_modhash))
+    *(.ARM.exidx*)
     KEEP (*(.init))
     KEEP (*(.fini))
     . = ALIGN(4);
