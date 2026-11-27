@@ -225,3 +225,33 @@ import Testing
                              pressedActions: &pressed, engine: &engine, hasWiredBridge: false, currentMode: &mode)
     #expect(r.transitions == [KeyTransition(position: KeyPosition(row: 0, col: 0), pressed: true)])
 }
+
+// A zero-key board (feather_nrf52840, or an invalid half-empty matrix that
+// Main.swift reduces to one) still runs the scan loop: every stage must be a
+// harmless no-op with zero keys rather than trap.
+@Test func zeroKeyBoardScanLoopStagesAreNoOps() {
+    var debouncer = DebouncedMatrix(totalKeys: 0)
+    var engine = LayerEngine()
+    var pressedActions: [KeyAction] = []
+    var currentMode = ConnectionMode.bluetooth
+    var last = KeyBitset()
+
+    for _ in 0..<20 {
+        let clean = debouncer.update(rawScan: KeyBitset())
+        #expect(!clean.any)
+        let result = processKeyEvents(
+            cleanScan: clean, lastScan: last,
+            keyCount: 0, colCount: 0,
+            pressedActions: &pressedActions,
+            engine: &engine,
+            hasWiredBridge: false,
+            currentMode: &currentMode
+        )
+        #expect(result.transitions.isEmpty)
+        #expect(result.macroEvents.isEmpty)
+        #expect(result.connectionEvents.isEmpty)
+        last = clean
+    }
+    // The boot-time factory-reset probe reads position 0 of an empty scan.
+    #expect(KeyBitset()[0] == false)
+}

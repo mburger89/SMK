@@ -132,23 +132,30 @@ func app_main_swift() {
         kb_log("Critical Error: compiled-in keymap payload did not decode")
         cfg = Config()
     }
-    if cfg.rowPins.isEmpty || cfg.colPins.isEmpty {
-        // KNOWN CONSEQUENCE, deliberately preserved rather than fixed here:
-        // feather_nrf52840 declares an empty matrix on purpose (nothing is
-        // wired to that board), so it takes this branch and app_main_swift
-        // returns *before* init_wired_link() further down ever runs -- so
-        // USB never initialises on the one board whose entire bring-up goal
-        // is USB enumeration. This predates the cJSON retirement: the JSON
-        // path hit the identical check with the identical result, so the
-        // migration changed nothing about it. Fixing it is a separate
-        // change; note that CLAUDE.md's Feather section currently attributes
-        // that board's silence solely to a missing SCB->VTOR relocation.
-        kb_log("Critical Error: no matrix defined for this board")
-        return
+    // A board may legitimately declare no matrix at all (both rows and cols
+    // empty): feather_nrf52840 is a USB/storage bring-up board with no
+    // switches wired, so it declares 0x0 precisely so no GPIO is touched.
+    // Exactly one of the two empty is an invalid config. Neither case may
+    // stop the firmware: both run as a zero-key board, so USB (and with it
+    // the keymap upload channel) stays reachable. The only difference is the
+    // log line. A zero-key board gets empty pin lists below, which makes
+    // KeyMatrix touch no GPIO and scan()/DebouncedMatrix/processKeyEvents
+    // all iterate over zero keys (no index, no division: `i / colCount` sits
+    // inside a 0..<0 loop); the factory-reset hold reads position 0 of an
+    // empty bitset, which is simply false.
+    let hasMatrix = !cfg.rowPins.isEmpty && !cfg.colPins.isEmpty
+    if !hasMatrix {
+        if cfg.rowPins.isEmpty && cfg.colPins.isEmpty {
+            kb_log("No matrix defined for this board: running USB and storage only")
+        } else {
+            kb_log("Critical Error: matrix has rows or columns but not both, running without a matrix")
+        }
     }
+    let rowPins: [Int32] = hasMatrix ? cfg.rowPins : []
+    let colPins: [Int32] = hasMatrix ? cfg.colPins : []
 
     // Initialize Hardware with dynamic pins
-    let matrix = KeyMatrix(rowPins: cfg.rowPins, colPins: cfg.colPins, colsAreDriven: cfg.colsAreDriven)
+    let matrix = KeyMatrix(rowPins: rowPins, colPins: colPins, colsAreDriven: cfg.colsAreDriven)
     // The eager-press policy's sample counts are tuned for a 1 ms scan period;
     // the default ESP32-C6 build scans every 10 ms and keeps the symmetric
     // 5-sample debounce exactly as before (see smkScanIsFast in ScanTiming.swift).
@@ -159,7 +166,7 @@ func app_main_swift() {
     #else
     let debouncePolicy: DebouncePolicy = smkScanIsFast ? .eager : .symmetric()
     #endif
-    var debouncer = DebouncedMatrix(totalKeys: cfg.rowPins.count * cfg.colPins.count, policy: debouncePolicy)
+    var debouncer = DebouncedMatrix(totalKeys: rowPins.count * colPins.count, policy: debouncePolicy)
     var engine = LayerEngine()
     var report = HIDReport()
 
@@ -173,16 +180,16 @@ func app_main_swift() {
     // hardcoded default) is ROW0 here and would silently break scanning.
     #if SMK_RGB_AVAILABLE
     var rgb: RGBLighting? = nil
-    if smk_has_rgb_backlight() != 0 {
+    if hasMatrix && smk_has_rgb_backlight() != 0 {
         let ledPin = smk_rgb_gpio()
-        if cfg.rowPins.contains(ledPin) || cfg.colPins.contains(ledPin) {
+        if rowPins.contains(ledPin) || colPins.contains(ledPin) {
             kb_log("RGB backlight disabled: SMK_RGB_GPIO collides with a matrix pin")
         } else {
             // makeLEDChain never returns nil today: neither driver's init
             // reports failure (a failed RMT init just leaves it not-ready,
             // and every later call is a no-op), so "enabled" is logged as before.
-            if let chain = makeLEDChain(gpio: ledPin, count: cfg.rowPins.count * cfg.colPins.count) {
-                rgb = RGBLighting(chain: chain, rowCount: cfg.rowPins.count, colCount: cfg.colPins.count)
+            if let chain = makeLEDChain(gpio: ledPin, count: rowPins.count * colPins.count) {
+                rgb = RGBLighting(chain: chain, rowCount: rowPins.count, colCount: colPins.count)
                 kb_log("RGB backlight enabled")
             }
         }
@@ -207,7 +214,7 @@ func app_main_swift() {
     // ESP-IDF power management (EXPERIMENTAL, default off): after the BLE
     // transport and the matrix pins exist. See IdlePower.swift.
     #if SMK_PM_DFS
-    smkPowerInit(rowPins: cfg.rowPins, colPins: cfg.colPins)
+    smkPowerInit(rowPins: rowPins, colPins: colPins)
     #endif
 
     // Initialize Wired Link — nil unless this board actually has a wired
@@ -293,8 +300,8 @@ func app_main_swift() {
         loadCompiledDefaultKeymap(into: &engine)
     }
 
-    let totalKeys = cfg.rowPins.count * cfg.colPins.count
-    let colCount = cfg.colPins.count
+    let totalKeys = rowPins.count * colPins.count
+    let colCount = colPins.count
     var lastScan = KeyBitset()
     // Last report/mode actually handed to a transport — the send-on-change
     // gate at the bottom of the scan loop compares against these.
@@ -313,7 +320,7 @@ func app_main_swift() {
     // Under the idle scan iterations stop being a clock (the loop idles, and
     // may block), so the poll is a FreeRTOS-tick deadline instead.
     var nextBatteryPollTick = smkNowTick() &+ smkFreeRtosTicks(ms: smkBatteryPollActiveMs)
-    let probe = IdleProbe(rowPins: cfg.rowPins, colPins: cfg.colPins, colsAreDriven: cfg.colsAreDriven)
+    let probe = IdleProbe(rowPins: rowPins, colPins: colPins, colsAreDriven: cfg.colsAreDriven)
     var idle = IdlePolicy(nowTick: smkNowTick(),
                           idleAfterTicks: smkFreeRtosTicks(ms: Int(CONFIG_SMK_IDLE_AFTER_MS)))
     #else
