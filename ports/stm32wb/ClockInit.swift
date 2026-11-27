@@ -201,6 +201,9 @@ struct RCC_AHB3ENR {
     // HSEMEN (bit 19, RCC_AHB3ENR_HSEMEN_Pos): the hardware semaphores
     // FlashBackend.swift uses to share flash with CPU2.
     @ReadWrite(bits: 19..<20, as: Bool.self) var hsemen: HSEMEN
+    // RNGEN (bit 18, RCC_AHB3ENR_RNGEN_Pos): the RNG's bus clock, used by
+    // StackGuardSeed.swift.
+    @ReadWrite(bits: 18..<19, as: Bool.self) var rngen: RNGEN
     @ReadWrite(bits: 20..<21, as: Bool.self) var ipccen: IPCCEN
 }
 

@@ -19,6 +19,8 @@
 #include <stdint.h>
 
 extern void smk_systick_start(void); // SysTick 1 ms clock (ports/common/SysTickClock.swift)
+extern uint32_t smk_stack_guard_seed(void); // Swift: ports/nrf52840/StackGuardSeed.swift
+extern uintptr_t __stack_chk_guard; // newlib-nano's .bss canary word (see ports/common/StackGuard.swift)
 extern void app_main_swift(void); // shared entry point (Sources/smk/Main.swift)
 // kb_usb_task (Task 4, ports/nrf52840/UsbHid.swift) pumps TinyUSB. Task 4's
 // own UsbHid.swift header comment already claimed the scan-loop shim calls this
@@ -122,6 +124,10 @@ static void smk_relocate_vector_table(void) {
 
 // --- Entry point -----------------------------------------------------------
 int main(void) {
+    // First thing in main (no interrupts are enabled yet, MPSL not started): seed the stack-protector canary. The Swift entropy reader is an ordinary
+    // call that has returned before the store, so no protected frame is live
+    // across the write; this main() is plain C (no -fstack-protector).
+    __stack_chk_guard = (uintptr_t)smk_stack_guard_seed();
 #if SMK_BOARD_FEATHER_NRF52840
     // VTOR must be fixed before anything can safely take an interrupt.
     // mpsl_glue_init() is skipped entirely on this board — this bring-up

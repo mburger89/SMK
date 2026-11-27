@@ -102,6 +102,18 @@ for i in "${!TARGETS[@]}"; do
   else echo "FAIL systick $t SysTick_Handler nm type '${ty:-missing}', expected T (weak startup default linked?)"; fail=1; fi
 done
 
+# The stack-protector canary seed (ports/common/StackGuard.swift, ports/<port>/StackGuardSeed.swift) must
+# be linked on the five hand-rolled ARM builds: main() stores smk_stack_guard_seed() into
+# __stack_chk_guard, which is otherwise a constant-0 .bss word.
+for i in "${!TARGETS[@]}"; do
+  t=${TARGETS[$i]}
+  case $t in nrf52840dk|feather_nrf52840|stm32f4|stm32wb|samd21) ;; *) continue ;; esac
+  [ "${FLASH[$i]}" = FAIL ] && continue
+  ty=$("$(tool_of "$t" nm)" "$(elf_of "$t")" | awk '$NF=="smk_stack_guard_seed" {print $2}')
+  if [ "$ty" = T ]; then echo "PASS stackguard $t smk_stack_guard_seed linked"
+  else echo "FAIL stackguard $t smk_stack_guard_seed nm type '${ty:-missing}', expected T"; fail=1; fi
+done
+
 # Flash-backed keymap store (docs/superpowers/specs/2026-11-26-flash-keymap-storage-design.md, section 7),
 # per target that has one: (i) the no-op StubKeymapStorage is gone, (ii) no .got section in RAM (a GOT
 # placed at _edata, past what Reset_Handler copies, left Swift's stack-guard pointer uninitialised;
@@ -227,6 +239,8 @@ if [ $CHECK_POLLS = 1 ]; then
   while IFS=: read -r t entry; do
     case "$t" in ''|\#*) continue ;; esac
     [ "$t" = esp32c6_idle ] && [ $IDLE_BUILT = 0 ] && continue
+    # A subset run (--only) has no ELF for the other targets' entries: skip them.
+    if [ "$t" != esp32c6_idle ] && [[ " ${TARGETS[*]} " != *" $t "* ]]; then continue; fi
     fn=${entry%%>*}; callee=""
     case "$entry" in *'>'*) callee=${entry#*>} ;; esac
     body=""; range=$(sym_range "$t" "$fn")

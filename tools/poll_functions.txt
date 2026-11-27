@@ -77,3 +77,7 @@ stm32wb:smk_now_us
 # IdleProbe.anyKeyPressed must call smkSettleDelay. It only exists in the idle-scan overlay build
 # (tools/sdkconfig.battery_idle), which --check-polls builds into build_gate/esp32c6_idle.
 esp32c6_idle:$e9smk_swift9IdleProbeV13anyKeyPressed16leaveColumnsHighS2b_tF>$e9smk_swift0A11SettleDelayyyF
+# smk_stack_guard_seed's bounded RNG waits (nRF52840 VALRDY, STM32WB DRDY), ports/<port>/StackGuardSeed.swift.
+feather_nrf52840:smk_stack_guard_seed
+nrf52840dk:smk_stack_guard_seed
+stm32wb:smk_stack_guard_seed

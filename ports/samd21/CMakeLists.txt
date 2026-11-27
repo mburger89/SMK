@@ -120,6 +120,8 @@ set(swift_srcs
     "${CMAKE_CURRENT_SOURCE_DIR}/GPIORegisters.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../common/ScanIdle.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../common/SysTickClock.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../common/StackGuard.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/StackGuardSeed.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/GPIOInit.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/FlashBackend.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/UsbHid.swift"

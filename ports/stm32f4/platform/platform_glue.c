@@ -26,6 +26,8 @@
 
 extern void smk_clock_init(void); // RCC/PLL bring-up (Task 2, ports/stm32f4/ClockInit.swift)
 extern void smk_systick_start(void); // SysTick 1 ms clock (ports/common/SysTickClock.swift)
+extern uint32_t smk_stack_guard_seed(void); // Swift: ports/stm32f4/StackGuardSeed.swift
+extern uintptr_t __stack_chk_guard; // newlib-nano's .bss canary word (see ports/common/StackGuard.swift)
 extern void app_main_swift(void); // shared entry point (Sources/smk/Main.swift)
 extern void kb_usb_task(void);    // pumps TinyUSB (Task 5, ports/stm32f4/UsbHid.swift)
 
@@ -53,6 +55,10 @@ int smk_default_mode_is_wired(void) { return 1; }
 // --- Entry point -----------------------------------------------------------
 int main(void) {
     smk_clock_init(); // RCC/PLL bring-up before anything else (Task 2)
+    // Seed the stack-protector canary. The Swift entropy reader is an ordinary
+    // call that has returned before the store, so no protected frame is live
+    // across the write; this main() is plain C (no -fstack-protector).
+    __stack_chk_guard = (uintptr_t)smk_stack_guard_seed();
     smk_systick_start(); // real clock for the scan pacer; needs the final CPU clock
     app_main_swift();  // never returns (infinite scan loop)
     return 0;
