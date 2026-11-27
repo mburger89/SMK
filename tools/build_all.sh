@@ -106,6 +106,7 @@ done
 # per target that has one: (i) the no-op StubKeymapStorage is gone, (ii) no .got section in RAM (a GOT
 # placed at _edata, past what Reset_Handler copies, left Swift's stack-guard pointer uninitialised;
 # it must be merged into flash), (iii) the linker reserves the store at its documented address.
+bond_addr() { case $1 in nrf52840dk) echo 000fd000 ;; stm32wb) echo 0806d000 ;; esac; }
 store_addr() { case $1 in samd21) echo 0003f000 ;; stm32f4) echo 08004000 ;; stm32wb) echo 0806f000 ;; nrf52840dk) echo 000ff000 ;; feather_nrf52840) echo 000f3000 ;; esac; }
 for i in "${!TARGETS[@]}"; do
   t=${TARGETS[$i]}
@@ -135,12 +136,17 @@ for i in "${!TARGETS[@]}"; do
     if [ "$ty" = T ]; then echo "PASS store $t NMI_Handler is a strong definition"
     else echo "FAIL store $t NMI_Handler nm type '${ty:-missing}', expected T (weak startup default linked?)"; fail=1; fi
   fi
+  got=$("$(tool_of "$t" nm)" "$(elf_of "$t")" | awk '$NF=="__smk_bond_store_start" {print $1}')
+  if [ "$got" = "$(bond_addr "$t")" ]; then echo "PASS store $t __smk_bond_store_start = 0x$got"
+  else echo "FAIL store $t __smk_bond_store_start is '${got:-missing}', expected $(bond_addr "$t")"; fail=1; fi
   if "$(tool_of "$t" nm)" "$(elf_of "$t")" | grep -q ' T btstack_tlv_flash_bank_init_instance$'; then echo "PASS store $t btstack_tlv_flash_bank_init_instance linked"
   else echo "FAIL store $t btstack_tlv_flash_bank_init_instance missing (bonds not persistent)"; fail=1; fi
 done
 
-# feather_nrf52840 has no BLE and never starts MPSL: no MPSL timeslot code, no BTstack bond TLV, and no
-# SDC may be linked into it (it would be dead flash, and the direct NVMC path is what it must use).
+# feather_nrf52840 has no BLE and never starts MPSL: no mpsl_timeslot_* code and no BTstack bond TLV may
+# be linked into it (dead flash, and the direct NVMC path is what it must use). MPSL core symbols
+# (mpsl_low_priority_process via mpsl_glue_poll, the MPSL_IRQ handlers) and the SDC transport do get
+# linked there, which is pre-existing and not checked.
 for i in "${!TARGETS[@]}"; do
   [ "${TARGETS[$i]}" = feather_nrf52840 ] || continue
   [ "${FLASH[$i]}" = FAIL ] && continue
