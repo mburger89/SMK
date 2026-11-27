@@ -271,14 +271,16 @@ if [ $CHECK_POLLS = 1 ]; then
         why="callee $callee not found"
       fi
     else
-      why="no backward conditional branch: loop deleted?"
+      why="no backward branch: loop deleted?"
       hits=$(awk -v lo="$start" -v hi="$stop" '
         function hex(s,   i, c, v) { v = 0; s = tolower(s); sub(/^0x/, "", s)
           for (i = 1; i <= length(s); i++) { c = index("0123456789abcdef", substr(s, i, 1))
             if (c == 0) return -1; v = v * 16 + c - 1 }
           return v }
         /^ *[0-9a-f]+:/ {
-          if ($2 !~ /^c?b(ne|eq|cc|cs|hs|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le|nz|z)(z|u|zu)?(\.n|\.w)?$/) next
+          # A conditional branch, or a plain `b` (a top-tested loop whose exit tests are
+          # forward branches ends in an unconditional back edge; a forward-only `if` has none).
+          if ($2 !~ /^(c?b(ne|eq|cc|cs|hs|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le|nz|z)(z|u|zu)?|b)(\.n|\.w)?$/) next
           a = $1; sub(/:$/, "", a); a = hex(a)
           line = $0; sub(/<.*/, "", line); sub(/[ \t]+$/, "", line)
           n = split(line, tok, /[ \t,]+/); tg = hex(tok[n])

@@ -76,3 +76,58 @@ private func connLine(_ itvl: UInt16, _ lat: UInt16) -> String {
     #expect(connLine(2, 0) == "BLE conn: itvl=2.50 ms lat=0")
     #expect(connLine(0, 0) == "BLE conn: itvl=0.00 ms lat=0")
 }
+
+@Test func creditMsOneTickIsOne() {
+    // 64 MHz, ISR a few cycles late: one ms, remainder kept.
+    let r = smkCreditMs(now: 64_005, last: 0, cyclesPerMs: 64_000)
+    #expect(r.ms == 1)
+    #expect(r.last == 64_000)
+    #expect(smkCreditMs(now: 128_003, last: r.last, cyclesPerMs: 64_000).ms == 1)
+}
+
+@Test func creditMsAfterLongStallEqualsElapsed() {
+    // A 300 ms flash erase: SysTick fires once, the clock catches up fully.
+    let cpm: UInt32 = 96_000
+    let now: UInt32 = 300 * cpm + 777
+    let r = smkCreditMs(now: now, last: 0, cyclesPerMs: cpm)
+    #expect(r.ms == 300)
+    #expect(r.last == 300 * cpm)
+    // Nothing is credited twice by a second call at the same instant.
+    #expect(smkCreditMs(now: now, last: r.last, cyclesPerMs: cpm).ms == 0)
+}
+
+@Test func creditMsEarlyInterruptCreditsNothing() {
+    #expect(smkCreditMs(now: 63_990, last: 0, cyclesPerMs: 64_000).ms == 0)
+}
+
+@Test func creditMsSurvivesCounterWrap() {
+    let cpm: UInt32 = 64_000
+    let last = UInt32.max - 10_000
+    let now = last &+ 5 * cpm + 12   // wrapped past zero
+    let r = smkCreditMs(now: now, last: last, cyclesPerMs: cpm)
+    #expect(r.ms == 5)
+    #expect(r.last == last &+ 5 * cpm)
+}
+
+@Test func microsAreMonotonicAcrossAStallAndItsCredit() {
+    let cpm: UInt32 = 96_000, mhz: UInt32 = 96
+    var ms: UInt32 = 0, last: UInt32 = 0
+    var prev: UInt32 = 0
+    var cyc: UInt32 = UInt32.max - 2_000_000   // start near the wrap
+    last = cyc
+    // Step in odd increments, crediting only at irregular points (a delayed ISR).
+    for i in 0..<5000 {
+        cyc = cyc &+ 7_919
+        let us = smkMicros(ms: ms, now: cyc, last: last, mhz: mhz)
+        #expect(us >= prev)
+        prev = us
+        if i % 37 == 0 || i == 4000 {
+            let c = smkCreditMs(now: cyc, last: last, cyclesPerMs: cpm)
+            ms &+= c.ms
+            last = c.last
+            // Crediting must not change the reading.
+            #expect(smkMicros(ms: ms, now: cyc, last: last, mhz: mhz) == us)
+        }
+    }
+    #expect(smkMillis(ms: ms, now: cyc, last: last, cyclesPerMs: cpm) == (5000 * 7_919) / cpm)
+}

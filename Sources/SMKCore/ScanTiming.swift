@@ -39,6 +39,35 @@ let smkBleConnItvlMax: UInt16 = 12
 let smkBleConnLatency: UInt16 = 4
 let smkBleSupervisionTimeout: UInt16 = 500
 
+/// Millisecond-clock compensation from a free-running 32-bit cycle counter
+/// (Cortex-M4 DWT CYCCNT), used by `ports/common/SysTickClock.swift`.
+///
+/// State is `(ms, last)`: `ms` whole milliseconds credited so far and `last`,
+/// the counter value at the moment the `ms`-th millisecond boundary passed
+/// (always advanced by exact multiples of `cyclesPerMs`, so the remainder is
+/// kept and nothing drifts). True elapsed time is therefore
+/// `ms * 1000 us + (now - last) / MHz`.
+///
+/// Invariants: credits are never negative (monotonic) and `last` only moves by
+/// what was credited (no double counting). All subtractions wrap, so the
+/// counter wrapping is harmless as long as no more than 2^32 cycles pass
+/// between two credits (67 s at 64 MHz, 45 s at 96 MHz, 134 s at 32 MHz).
+func smkCreditMs(now: UInt32, last: UInt32, cyclesPerMs: UInt32) -> (ms: UInt32, last: UInt32) {
+    let n = (now &- last) / cyclesPerMs
+    return (n, last &+ n &* cyclesPerMs)
+}
+
+/// Microseconds on the credited-ms timeline, including the not-yet-credited
+/// part (a tick pending or delayed by a stall). Wraps like the ms count does.
+func smkMicros(ms: UInt32, now: UInt32, last: UInt32, mhz: UInt32) -> UInt32 {
+    ms &* 1000 &+ (now &- last) / mhz
+}
+
+/// Whole milliseconds including the not-yet-credited part.
+func smkMillis(ms: UInt32, now: UInt32, last: UInt32, cyclesPerMs: UInt32) -> UInt32 {
+    ms &+ (now &- last) / cyclesPerMs
+}
+
 /// Paces a loop to a fixed period from a free-running wrapping microsecond
 /// clock. All arithmetic is wrap-safe.
 struct ScanPacer {

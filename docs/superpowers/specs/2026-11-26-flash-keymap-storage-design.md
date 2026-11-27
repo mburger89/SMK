@@ -730,6 +730,6 @@ expected size FAILs:
   size − 12 KB / − 8 KB; see CLAUDE.md, "BLE bond persistence on the RP2040 family".
 - F3: move RP2040 onto `FlashKeymapStore` (a backend over `flash_range_*`), unifying four stores
   into three.
-- F4: optional SysTick stall compensation using DWT CYCCNT on the Cortex-M4 ports.
+- F4 (done): SysTick stall compensation using DWT CYCCNT on the Cortex-M4 ports (`ports/common/SysTickClock.swift`; samd21 unchanged).
 
 The running list of open work (these items plus the rest) is `docs/superpowers/notes/follow-ups.md`.
