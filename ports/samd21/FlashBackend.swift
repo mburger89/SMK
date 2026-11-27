@@ -27,7 +27,7 @@ private let nvmCmdInvalidateAll: UInt32 = 0x46
 private let nvmCmdKey: UInt32 = 0xA5 << 8
 private let nvmCtrlbManw: UInt32 = 1 << 7
 // STATUS: PROGE 2, LOCKE 3, NVME 4 are the error bits; the full mask also
-// holds LOAD (bit 8) and the others, write-1-to-clear.
+// holds LOAD (bit 1), SB (bit 8) and the others, write-1-to-clear.
 private let nvmStatusClearMask: UInt16 = 0x011F
 private let nvmStatusErrorMask: UInt16 = 0x001C
 
