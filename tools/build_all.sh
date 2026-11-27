@@ -102,6 +102,26 @@ for i in "${!TARGETS[@]}"; do
   else echo "FAIL systick $t SysTick_Handler nm type '${ty:-missing}', expected T (weak startup default linked?)"; fail=1; fi
 done
 
+# Flash-backed keymap store (docs/superpowers/specs/2026-11-26-flash-keymap-storage-design.md, section 7),
+# per target that has one: (i) the no-op StubKeymapStorage is gone, (ii) no .got section in RAM (a GOT
+# placed at _edata, past what Reset_Handler copies, left Swift's stack-guard pointer uninitialised;
+# it must be merged into flash), (iii) the linker reserves the store at its documented address.
+store_addr() { case $1 in samd21) echo 0003f000 ;; stm32f4) echo 08004000 ;; esac; }
+for i in "${!TARGETS[@]}"; do
+  t=${TARGETS[$i]}
+  [ -n "$(store_addr "$t")" ] || continue
+  [ "${FLASH[$i]}" = FAIL ] && continue
+  if "$(tool_of "$t" nm)" "$(elf_of "$t")" | grep -q StubKeymapStorage; then
+    echo "FAIL store $t StubKeymapStorage is still linked"; fail=1
+  else echo "PASS store $t no StubKeymapStorage"; fi
+  badgot=$("$(tool_of "$t" size)" -A "$(elf_of "$t")" | awk '$1 ~ /^\.got/ && $3 >= 536870912 {print $1}')
+  if [ -n "$badgot" ]; then echo "FAIL store $t .got section in RAM ($badgot): not copied by the startup code"; fail=1
+  else echo "PASS store $t .got is in flash"; fi
+  got=$("$(tool_of "$t" nm)" "$(elf_of "$t")" | awk '$NF=="__smk_keymap_store_start" {print $1}')
+  if [ "$got" = "$(store_addr "$t")" ]; then echo "PASS store $t __smk_keymap_store_start = 0x$got"
+  else echo "FAIL store $t __smk_keymap_store_start is '${got:-missing}', expected $(store_addr "$t")"; fail=1; fi
+done
+
 if SMK_HOST_TESTS_ONLY=1 swift test >build_gate/swift-test.log 2>&1; then echo "PASS swift test"; else echo "FAIL swift test (build_gate/swift-test.log)"; fail=1; fi
 
 # The idle-scan overlay build for --check-polls: IdleProbe.anyKeyPressed exists only there, so the
