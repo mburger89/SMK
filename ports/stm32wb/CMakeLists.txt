@@ -178,6 +178,9 @@ set(swift_srcs
     # send_keyboard_report) — platform/ble_hid_wb.c keeps only the
     # IPCC/CPU2 transport bring-up and calls smk_ble_hid_gatt_setup().
     "${CMAKE_CURRENT_SOURCE_DIR}/../common/BleHidGatt.swift"
+    # LE bond persistence: hal_flash_bank_t over the two bond banks, for
+    # btstack_tlv_flash_bank.c (see smk_btstack_tlv.c below).
+    "${CMAKE_CURRENT_SOURCE_DIR}/../common/BtstackFlashBank.swift"
 )
 
 # swift-mmio: its MMIO sources compile flat into this one swiftc invocation
@@ -277,6 +280,8 @@ set(c_srcs
     # Instantiates profile_data[] from the generated smk_hid.h for the
     # shared BleHidGatt.swift's @_extern binding — see that file's comment.
     ../common/smk_hid_gatt_data.c
+    # BTstack TLV instance (flash-bank bonds, or the none fallback).
+    ../common/smk_btstack_tlv.c
     ${stm32wb_ipcc_srcs}
 )
 
@@ -382,7 +387,11 @@ target_sources(smk_stm32wb PRIVATE
     "${BTSTACK_PATH}/src/ble/att_db.c"
     "${BTSTACK_PATH}/src/ble/att_dispatch.c"
     "${BTSTACK_PATH}/src/ble/att_server.c"
-    "${BTSTACK_PATH}/src/ble/le_device_db_memory.c"
+    # Bonds persist: LE device DB over a TLV (flash banks, see
+    # ports/common/BtstackFlashBank.swift); btstack_tlv_none.c stays for the
+    # fallback when the flash backend is disabled.
+    "${BTSTACK_PATH}/src/ble/le_device_db_tlv.c"
+    "${BTSTACK_PATH}/platform/embedded/btstack_tlv_flash_bank.c"
     "${BTSTACK_PATH}/src/ble/sm.c"
     "${BTSTACK_PATH}/src/ble/gatt-service/hids_device.c"
     "${BTSTACK_PATH}/src/ble/gatt-service/battery_service_server.c"

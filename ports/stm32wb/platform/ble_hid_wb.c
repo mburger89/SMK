@@ -93,6 +93,9 @@
 // to live here (LSE/RF-wakeup clock, IPCC reset) is Swift
 // (ClockInit.swift/HwIpcc.swift).
 extern void smk_ble_hid_gatt_setup(void);
+// ports/common/BtstackFlashBank.swift: installs the global TLV (flash-bank
+// backed bonds, or the none fallback) and configures le_device_db_tlv.
+extern void smk_bond_storage_init(void);
 
 // --- CMSIS device (RCC/PWR/SysTick register definitions) -------------------
 #include "stm32wbxx.h"
@@ -662,6 +665,11 @@ void init_ble_hid(void) {
     // against whatever run loop is installed. Pumped once per scan tick from
     // platform_glue.c's smk_platform_poll via smk_ble_poll() below.
     btstack_run_loop_init(btstack_run_loop_embedded_get_instance());
+
+    // Bond storage must precede sm_init() (inside smk_ble_hid_gatt_setup) so
+    // le_device_db_init finds the TLV. CPU2 is still in reset here, so a
+    // first-boot bank-0 erase takes the semaphore-2-only path.
+    smk_bond_storage_init();
 
     hci_init(&transport, NULL);
 

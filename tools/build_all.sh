@@ -122,8 +122,9 @@ for i in "${!TARGETS[@]}"; do
   else echo "FAIL store $t __smk_keymap_store_start is '${got:-missing}', expected $(store_addr "$t")"; fail=1; fi
 done
 
-# stm32wb extra: the ECC double-error NMI handler must be ours (the startup file's weak default is an
-# infinite loop, which would hang boot on one torn double word).
+# stm32wb extras: the ECC double-error NMI handler must be ours (the startup file's weak default is an
+# infinite loop, which would hang boot on one torn double word), and bonds must go through BTstack's
+# flash-bank TLV (btstack_tlv_flash_bank_init_instance linked) with the explicit-delete layout.
 for i in "${!TARGETS[@]}"; do
   [ "${TARGETS[$i]}" = stm32wb ] || continue
   [ "${FLASH[$i]}" = FAIL ] && continue
@@ -131,6 +132,8 @@ for i in "${!TARGETS[@]}"; do
   ty=$("$(tool_of "$t" nm)" "$(elf_of "$t")" | awk '$NF=="NMI_Handler" {print $2}')
   if [ "$ty" = T ]; then echo "PASS store $t NMI_Handler is a strong definition"
   else echo "FAIL store $t NMI_Handler nm type '${ty:-missing}', expected T (weak startup default linked?)"; fail=1; fi
+  if "$(tool_of "$t" nm)" "$(elf_of "$t")" | grep -q ' T btstack_tlv_flash_bank_init_instance$'; then echo "PASS store $t btstack_tlv_flash_bank_init_instance linked"
+  else echo "FAIL store $t btstack_tlv_flash_bank_init_instance missing (bonds not persistent)"; fail=1; fi
 done
 
 if SMK_HOST_TESTS_ONLY=1 swift test >build_gate/swift-test.log 2>&1; then echo "PASS swift test"; else echo "FAIL swift test (build_gate/swift-test.log)"; fail=1; fi
