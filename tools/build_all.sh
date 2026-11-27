@@ -13,7 +13,7 @@ LABEL="$(git rev-parse --short HEAD)"; BASELINE=""; CHECK_POLLS=0; SYMBASE=0; ES
 # Row the +2 % size check compares against: recorded after the flash/RAM cuts (2026-11-17) on the
 # SDK commits pinned in CLAUDE.md (Prerequisites → "Pinned SDK versions"):
 # the October 6.4-baseline row was measured on unrecorded SDK checkouts.
-AGAINST="6.4.2-perf"
+AGAINST="6.4.2-storage"
 while [ $# -gt 0 ]; do
   case "$1" in
     --baseline) BASELINE="$2"; LABEL="$2"; shift 2 ;;
