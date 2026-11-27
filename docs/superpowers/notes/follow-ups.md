@@ -60,6 +60,17 @@ on `swift-6.4-adoption`), all build-only.
 - nrf52840dk: a bond bank torn mid-erase (power loss) can read 0xFF while under-erased, and BTstack's
   TLV has no checksum; not protected (the keymap store is, via `eraseEvenIfBlank`).
 
+- SysTick clock (F4): `smk_now_ms/us` are monotonic only for main-context readers. A reader in an ISR of
+  higher priority than SysTick could see the new `smkLastCyc` with the old `ms` and step back. No ISR
+  calls them today; keep it that way or make the ISR publish both atomically.
+- `--check-polls`: since F4 a plain backward `b` counts as loop evidence, which a backward jump to a shared
+  merge/return block could also satisfy. And `smk_now_us` (Cortex-M4) and the nRF `smk_stack_guard_seed`
+  can pass on a neighbouring loop (the fallback path, the 4-byte outer loop) even if the guarded poll
+  vanished. Both guarded loops use volatile swift-mmio reads, so the risk is low. Tightening: accept a
+  plain `b` only when its target block ends in a conditional branch.
+- stm32wb stack guard: the RNG read takes no hardware semaphore because CPU2 is still in reset at that
+  point. A bootloader that releases CPU2 (C2BOOT) before jumping to the app would break that assumption.
+
 ## Hardware checks still pending
 
 Full procedures: CLAUDE.md and the storage design spec.
