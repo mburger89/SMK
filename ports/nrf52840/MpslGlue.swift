@@ -227,6 +227,13 @@ func mpsl_glue_init() {
         while true {} // fatal — nothing meaningful to do without MPSL
     }
 
+    // The keymap store and the bond banks erase and program flash inside MPSL
+    // timeslots (FlashSync.swift). The session context must be handed over
+    // while no session is open, i.e. now.
+    #if !SMK_BOARD_FEATHER_NRF52840
+    smkFlashSyncInit()
+    #endif
+
     nvicSetPriority(radioIRQn, 0) // MPSL_HIGH_IRQ_PRIORITY, per mpsl.rst
     nvicEnableIRQ(radioIRQn)
 

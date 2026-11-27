@@ -13,9 +13,20 @@
  *                         a call into the flashed SoftDevice blob), but
  *                         still occupies real flash the app must not
  *                         overlap
- *   APP_START - 0x0ED000  application region (this build lives here)
- *   0x0ED000 - 0x0F4000   user data (bootloader settings/bonding storage)
- *   0x0F4000 - 0x100000   UF2 bootloader itself
+ *   APP_START - 0x0EA000  application region (this build lives here)
+ *   0x0EA000 - 0x0F3000   bootloader-reserved app data (unused here)
+ *   0x0F3000 - 0x0F4000   keymap store (this app, __smk_keymap_store_start/end)
+ *   0x0F4000 - 0x100000   UF2 bootloader itself (settings page 0xFF000, MBR params 0xFE000)
+ *
+ * Why the application ends at 0xEA000 and the store sits at 0xF3000: the
+ * Adafruit nRF52 bootloader (fetched 2026-11-26) reserves app data below
+ * its own start (0xF4000): DFU_APP_DATA_RESERVED = 10 * 4096 (40 KB, so
+ * USER_FLASH_END = 0xEA000) in current master, 7 * 4096 (28 KB, 0xED000) in
+ * older forks. A UF2/DFU write above USER_FLASH_END is refused or preserved,
+ * so code must stay below 0xEA000, and the top page of the reserved area
+ * (0xF3000) lies inside both definitions: app DFU never writes it, which
+ * keeps the stored keymap across reflashes. Design:
+ * docs/superpowers/specs/2026-11-26-flash-keymap-storage-design.md 3.2, 4.1.
  *
  * APP_START depends on which SoftDevice version shipped on the actual
  * board: 0x26000 for S140 v6, 0x27000 for v7. This file hardcodes the
@@ -41,8 +52,18 @@ GROUP(-lgcc -lc -lnosys)
 
 MEMORY
 {
-  FLASH (rx) : ORIGIN = 0x00027000, LENGTH = 0x000CD000
+  FLASH (rx) : ORIGIN = 0x00027000, LENGTH = 0x000C3000
   RAM (rwx) : ORIGIN = 0x20000000, LENGTH = 0x40000
 }
 
 INCLUDE "nrf_common.ld"
+
+/* One 4 KB keymap page; the Swift backend (FlashBackend.swift) re-checks these at init. */
+__smk_keymap_store_start = 0x000F3000;
+__smk_keymap_store_end = 0x000F4000;
+
+/* FLASH ends at 0xEA000 by MEMORY; the ASSERT makes the intent explicit and survives a MEMORY edit. */
+ASSERT(__etext + SIZEOF(.data) <= __smk_keymap_store_start,
+       "flash image (code + .data load image) overlaps the keymap store at 0xF3000")
+ASSERT(__etext + SIZEOF(.data) <= 0x000EA000,
+       "flash image runs into the bootloader's DFU-reserved app data (code must end by 0xEA000)")

@@ -212,6 +212,13 @@ func initBleHidSdc() {
     // platform_glue.c's smk_platform_poll, alongside sdc_transport_poll() above.
     btstack_run_loop_init(btstack_run_loop_embedded_get_instance())
 
+    // Persistent LE bonds (nrf52840dk): install BTstack's flash-bank TLV
+    // before hci_init, hence before sm_init. Its scrub and boot-time spare-bank
+    // erase run through the MPSL timeslot path (MPSL is up since main()).
+    #if !SMK_BOARD_FEATHER_NRF52840
+    smk_bond_storage_init()
+    #endif
+
     guard sdc_init(smk_sdc_fault_handler) == 0 else {
         smk_sdc_fault_handler(nil, 0) // spins forever
         return

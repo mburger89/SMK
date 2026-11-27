@@ -65,6 +65,12 @@ set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_COMPILER arm-none-eabi-gcc)
 set(CMAKE_ASM_COMPILER arm-none-eabi-gcc)
 set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -T${CMAKE_CURRENT_SOURCE_DIR}/linker/data_rel_ro_flash.ld -T${NRF52840_LINKER_SCRIPT} -L${NRF5_MDK}")
+# nrf52840dk: the SDK script's MEMORY is not edited, so the storage symbols (bond banks, keymap)
+# and the ASSERT that code stays clear of them come from an extra script. feather_nrf52840 carries
+# its own in feather_nrf52840.ld (it has its own MEMORY).
+if(SMK_TARGET_BOARD STREQUAL "nrf52840dk")
+    set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -T${CMAKE_CURRENT_SOURCE_DIR}/linker/storage_nrf52840dk.ld")
+endif()
 
 set(C_ASM_FLAGS
     -mcpu=cortex-m4
@@ -163,9 +169,12 @@ set(swift_srcs
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/LatencyTrace.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/LEDChain.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/KeymapProtocol.swift"
+    # Flash-backed keymap store (and, on the dk, bonds): the shared logic plus this port's NVMC backend.
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/FlashKeymapStore.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/NvmcWorkPlan.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/FlashBackend.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/UsbHid.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/MpslGlue.swift"
-    "${CMAKE_CURRENT_SOURCE_DIR}/KeymapStoreStub.swift"
     # Shared BTstack HID-over-GATT logic (GATT/SM/adv setup, packet handler,
     # send_keyboard_report) + this port's SDC transport bring-up
     # (BleHidSdc.swift) — platform/ble_hid_sdc.c keeps only the
@@ -173,6 +182,14 @@ set(swift_srcs
     "${CMAKE_CURRENT_SOURCE_DIR}/../common/BleHidGatt.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/BleHidSdc.swift"
 )
+# nrf52840dk only: MPSL-timeslot flash ops and persistent bonds. feather_nrf52840 has no BLE and
+# never starts MPSL, so none of this (nor any BTstack or mpsl_timeslot_* symbol) may be linked there.
+if(SMK_TARGET_BOARD STREQUAL "nrf52840dk")
+    list(APPEND swift_srcs
+        "${CMAKE_CURRENT_SOURCE_DIR}/FlashSync.swift"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../common/BtstackFlashBank.swift"
+    )
+endif()
 
 # swiftc's bundled ClangImporter (used both to precompile BridgingHeader.h
 # and to satisfy its `#include <string.h>`/`<stdlib.h>` etc.) has no idea
@@ -254,6 +271,10 @@ set(c_srcs
     # shared BleHidGatt.swift's @_extern binding — see that file's comment.
     ../common/smk_hid_gatt_data.c
 )
+if(SMK_TARGET_BOARD STREQUAL "nrf52840dk")
+    # BTstack TLV glue for persistent bonds (C on purpose: config-dependent struct layout).
+    list(APPEND c_srcs ../common/smk_btstack_tlv.c)
+endif()
 
 add_executable(smk_nrf52840
     "${NRF5_MDK}/gcc_startup_nrf52840.S"
@@ -396,7 +417,8 @@ target_sources(smk_nrf52840 PRIVATE
     "${BTSTACK_PATH}/src/ble/att_db.c"
     "${BTSTACK_PATH}/src/ble/att_dispatch.c"
     "${BTSTACK_PATH}/src/ble/att_server.c"
-    "${BTSTACK_PATH}/src/ble/le_device_db_memory.c"
+    "${BTSTACK_PATH}/src/ble/le_device_db_tlv.c"
+    "${BTSTACK_PATH}/platform/embedded/btstack_tlv_flash_bank.c"
     "${BTSTACK_PATH}/src/ble/sm.c"
     "${BTSTACK_PATH}/src/ble/gatt-service/hids_device.c"
     "${BTSTACK_PATH}/src/ble/gatt-service/battery_service_server.c"
