@@ -1,0 +1,77 @@
+# Follow-ups
+
+Open work after the flash-backed keymap store, bond persistence and F2 (branch `swift-6.4-adoption`,
+gate baseline `6.4.2-bonds`, 2026-11-27). IDs F1-F4 and R7 match
+`docs/superpowers/specs/2026-11-26-flash-keymap-storage-design.md` (sections 9 and 11). Tick items off
+here as they land.
+
+## Code work (can be done without hardware)
+
+1. [ ] **F1: configurator COMMIT/ERASE timeout** (repo `~/esp/smk_configurator`,
+   `USBRawHIDTransport.swift:93`). The response timeout is 1000 ms for every opcode; a COMMIT or ERASE
+   on stm32f4 (16 KB sector erase) or nrf52840dk (85 partial-erase pulses in 2 ms timeslots, an
+   estimated 0.4-0.8 s more while connected) may exceed it, and the configurator then reports a failure
+   for a save that actually worked. Give COMMIT and ERASE at least 5 s, and check that the opcode
+   echoed in `response[1]` matches the request. Small.
+2. [ ] **R7: feather_nrf52840 stops before USB starts.** `Sources/smk/Main.swift`'s `app_main_swift`
+   returns on an empty matrix (`cfg.rowPins.isEmpty || cfg.colPins.isEmpty`) before
+   `init_wired_link()`, and this board declares a 0x0 matrix on purpose. Let a zero-key board continue
+   past the check (USB, keymap store) without scanning. Blocks every feather hardware check (H1, H2,
+   H5) and the pending SCB->VTOR re-confirmation. Small, but a behaviour change: decide what a
+   zero-key board should do.
+3. [ ] **Weak stack-protector guard on the hand-rolled ARM ports.** `__stack_chk_guard` is a `.bss`
+   symbol (`nm` type `B`) on stm32f4, stm32wb, nrf52840dk and samd21, so the canary is zero or a fixed
+   constant, never random. Seed it at boot, before the first Swift call, from a real entropy source
+   where one exists (nRF52840 RNG, STM32WB RNG; STM32F411 and SAMD21 have no TRNG, so fall back to
+   something per-device such as the unique ID mixed with an uninitialised-RAM read). Confirm first
+   where the definition comes from (newlib-nano's ssp or elsewhere) and whether a constructor already
+   sets it. Small to medium.
+4. [ ] **F3: move RP2040 onto `FlashKeymapStore`.** Write a `FlashBackend` over pico-sdk
+   `flash_range_erase/program` (keeping the `~Copyable` IRQ-off critical section) and delete
+   `ports/rp2040/KeymapStoreFlash.swift`'s own frame logic, so three store implementations remain
+   instead of four. Brings the RP2040 family the shared store's power-loss guarantees (magic last,
+   read-back verify). Medium; build-only verifiable plus the host tests.
+5. [ ] **F4: SysTick stall compensation (Cortex-M4 ports).** A flash stall longer than 1 ms loses
+   `smkTickMs` time (see CLAUDE.md, "The SysTick ms clock loses time..."). Optional: use DWT CYCCNT
+   to measure the stall and add the missed ticks back. Matters mostly for stm32f4 (a sector erase of
+   hundreds of ms) and stm32wb (about 21 ms lost per erased page). Medium; worth it only if a timeout
+   is seen to misbehave.
+6. [ ] **RP2350 last flash sector (pico2, pico2_w).** pico-sdk's default bond-bank offset keeps clear
+   of the last sector on RP2350 (`btstack_flash_bank.h`: `PICO_FLASH_SIZE_BYTES - FLASH_SECTOR_SIZE -
+   ...` on RP2350), apparently for the RP2350-E10 erratum workaround. SMK's keymap store *is* the last
+   sector on every RP2040-family board. Read the erratum and decide whether pico2/pico2_w must move the
+   keymap (and with it the bond banks) one sector lower. Investigation first; small.
+
+## Known gaps, documented, no fix planned yet
+
+- stm32wb: a second bond-bank migration within one boot erases at runtime, which CPU2 may refuse
+  while connected; `hal_flash_bank` erase returns void, so BTstack cannot tell and those bonds revert.
+- stm32wb: a keymap COMMIT/ERASE while a BLE connection is up will probably time out (CPU2 needs
+  >= 25 ms of RF idle). Workaround documented: disconnect BLE before uploading.
+- stm32wb: `SHCI_C2_SetFlashActivityControl` / `SHCI_C2_FLASH_EraseActivity` wait without a timeout in
+  ST's `shci_cmd_resp_wait`; a CPU2 that never answers hangs the caller.
+- nrf52840dk: a bond bank torn mid-erase (power loss) can read 0xFF while under-erased, and BTstack's
+  TLV has no checksum; not protected (the keymap store is, via `eraseEvenIfBlank`).
+
+## Hardware checks still pending
+
+Full procedures: CLAUDE.md and the storage design spec.
+
+- **Black Pill (stm32f4):** storage H1, H2, H7.
+- **NUCLEO-WB55RG (stm32wb):** storage H1, H2, H4, H6 (ECC x8 address scale, FSD semantics).
+- **nrf52840dk:** storage H1-H4 (1 ms partial erase and 2 ms slot spacing on silicon; COMMIT response
+  time under 1 s; bonds survive reset; ~60 pair/remove cycles for a bank migration). Replace the
+  placeholder pin map in `boards/nrf52840dk.json` first.
+- **feather_nrf52840:** H1, H2, H5 after R7; SCB->VTOR fix re-confirmation.
+- **Pico W / Pico 2 W:** BLE comes up at all (first time the transport is linked); pair, reset,
+  reconnect without re-pairing; keymap upload and bonds survive each other in both orders.
+- **smk_kbd_rp2040:** the same bond check once the board is back from fab and PatchRAM is confirmed.
+- **samd21:** blocked on USB enumeration (needs a USB-TTL adapter on D6 for the debug UART).
+- **ARM debounce:** first real ARM matrix: look for ghost or double presses with the eager policy.
+- **esp32c6:** `tools/sdkconfig.size` overlay and the battery/idle overlays (battery design H1-H10)
+  before anything moves into `sdkconfig.defaults`.
+
+## Deferred by decision
+
+- STM32WB license conflict (GPL-3.0 vs ST SLA0044 vendored files): do not distribute a build of that
+  port until resolved.

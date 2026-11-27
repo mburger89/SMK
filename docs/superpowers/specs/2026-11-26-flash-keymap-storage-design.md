@@ -731,3 +731,5 @@ expected size FAILs:
 - F3: move RP2040 onto `FlashKeymapStore` (a backend over `flash_range_*`), unifying four stores
   into three.
 - F4: optional SysTick stall compensation using DWT CYCCNT on the Cortex-M4 ports.
+
+The running list of open work (these items plus the rest) is `docs/superpowers/notes/follow-ups.md`.
