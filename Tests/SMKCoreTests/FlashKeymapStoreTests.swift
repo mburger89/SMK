@@ -145,6 +145,26 @@ private func loaded(_ store: FlashKeymapStore<NorFlashFake>, capacity: Int = 500
         #expect(fake.erases == again)
     }
 
+    // nRF: a torn partial erase can leave cells that read 0xFF but are not
+    // fully erased, so every unit about to be programmed is erased even when
+    // it reads blank.
+    @Test(arguments: NorFlashFake.geometries)
+    func eraseEvenIfBlankErasesBlankUnits(g: Geo) {
+        let fake = NorFlashFake(g)
+        fake.eraseEvenIfBlank = true
+        let store = FlashKeymapStore(backend: fake)
+        #expect(upload(store, payload(80, seed: 6)) == 0)
+        #expect(fake.erases >= 1) // blank region still erased before programming
+        #expect(fake.violations.isEmpty)
+        #expect(loaded(FlashKeymapStore(backend: fake)) == payload(80, seed: 6))
+        let before = fake.erases
+        store.erase()
+        #expect(fake.erases > before)
+        let again = fake.erases
+        store.erase() // blank now, but still erased
+        #expect(fake.erases > again)
+    }
+
     // The exhaustive interruption test: for every op k of a COMMIT over an
     // old valid frame, a failure at k and a tear at k with any prefix length
     // must leave the new keymap, the old keymap (only if nothing was

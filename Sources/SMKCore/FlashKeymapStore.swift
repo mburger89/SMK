@@ -27,6 +27,16 @@ protocol FlashBackend {
     /// unit must be erased, or (bond banks only) be rewritten with
     /// all-zero bytes. false = not (fully) written.
     func program(offset: Int, _ data: Span<UInt8>) -> Bool
+    /// True when a unit that reads blank may still be under-erased, so the
+    /// store must erase every unit it is about to program instead of skipping
+    /// blank ones. nRF52840: a torn partial erase leaves cells that read 0xFF
+    /// but only count as erased once the pulses have added up to 85 ms.
+    /// Default false.
+    var eraseEvenIfBlank: Bool { get }
+}
+
+extension FlashBackend {
+    var eraseEvenIfBlank: Bool { false }
 }
 
 private func roundUp(_ value: Int, to unit: Int) -> Int {
@@ -143,18 +153,20 @@ final class FlashKeymapStore<Backend: FlashBackend>: KeymapStorage {
     private enum EraseResult { case ok, failedFirst, failed }
 
     /// Erases the erase units intersecting [0, upTo) that are not already
-    /// all 0xFF, coalesced into runs.
+    /// all 0xFF (all of them when the backend's blank cells cannot be
+    /// trusted, `eraseEvenIfBlank`), coalesced into runs.
     private func eraseNonBlank(upTo: Int) -> EraseResult {
         let eu = backend.eraseUnit
         let unitCount = min(roundUp(upTo, to: eu), backend.size) / eu
+        let trustBlank = !backend.eraseEvenIfBlank
         var u = 0
         var first = true
         while u < unitCount {
-            let blank = backend.withContents { isBlank($0, from: u * eu, to: (u + 1) * eu) }
+            let blank = trustBlank && backend.withContents { isBlank($0, from: u * eu, to: (u + 1) * eu) }
             if blank { u += 1; continue }
             var end = u + 1
             while end < unitCount {
-                let b = backend.withContents { isBlank($0, from: end * eu, to: (end + 1) * eu) }
+                let b = trustBlank && backend.withContents { isBlank($0, from: end * eu, to: (end + 1) * eu) }
                 if b { break }
                 end += 1
             }

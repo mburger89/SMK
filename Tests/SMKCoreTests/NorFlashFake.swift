@@ -43,6 +43,8 @@ final class NorFlashFake: FlashBackend {
     /// BTstack's alignment-4 TLV delete rewrites a programmed unit with zeros.
     /// Off by default so the keymap tests still flag any rewrite.
     var allowsZeroRewrite = false
+    /// Models a backend whose blank-reading cells may be under-erased (nRF).
+    var eraseEvenIfBlank = false
 
     init(_ g: Geometry) {
         size = g.size; eraseUnit = g.eraseUnit; programUnit = g.programUnit
