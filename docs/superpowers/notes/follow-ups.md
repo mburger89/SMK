@@ -3,44 +3,51 @@
 Open work after the flash-backed keymap store, bond persistence and F2 (branch `swift-6.4-adoption`,
 gate baseline `6.4.2-bonds`, 2026-11-27). IDs F1-F4 and R7 match
 `docs/superpowers/specs/2026-11-26-flash-keymap-storage-design.md` (sections 9 and 11). Tick items off
-here as they land.
+here as they land. Items 1-6 landed 2026-11-27 (F1 on smk_configurator branch `commit-erase-timeout`, the rest
+on `swift-6.4-adoption`), all build-only.
 
 ## Code work (can be done without hardware)
 
-1. [ ] **F1: configurator COMMIT/ERASE timeout** (repo `~/esp/smk_configurator`,
+1. [x] **F1: configurator COMMIT/ERASE timeout** (repo `~/esp/smk_configurator`,
    `USBRawHIDTransport.swift:93`). The response timeout is 1000 ms for every opcode; a COMMIT or ERASE
    on stm32f4 (16 KB sector erase) or nrf52840dk (85 partial-erase pulses in 2 ms timeslots, an
    estimated 0.4-0.8 s more while connected) may exceed it, and the configurator then reports a failure
    for a save that actually worked. Give COMMIT and ERASE at least 5 s, and check that the opcode
    echoed in `response[1]` matches the request. Small.
-2. [ ] **R7: feather_nrf52840 stops before USB starts.** `Sources/smk/Main.swift`'s `app_main_swift`
+2. [x] **R7: feather_nrf52840 stops before USB starts.** `Sources/smk/Main.swift`'s `app_main_swift`
    returns on an empty matrix (`cfg.rowPins.isEmpty || cfg.colPins.isEmpty`) before
    `init_wired_link()`, and this board declares a 0x0 matrix on purpose. Let a zero-key board continue
    past the check (USB, keymap store) without scanning. Blocks every feather hardware check (H1, H2,
    H5) and the pending SCB->VTOR re-confirmation. Small, but a behaviour change: decide what a
    zero-key board should do.
-3. [ ] **Weak stack-protector guard on the hand-rolled ARM ports.** `__stack_chk_guard` is a `.bss`
+3. [x] **Weak stack-protector guard on the hand-rolled ARM ports.** `__stack_chk_guard` is a `.bss`
    symbol (`nm` type `B`) on stm32f4, stm32wb, nrf52840dk and samd21, so the canary is zero or a fixed
    constant, never random. Seed it at boot, before the first Swift call, from a real entropy source
    where one exists (nRF52840 RNG, STM32WB RNG; STM32F411 and SAMD21 have no TRNG, so fall back to
    something per-device such as the unique ID mixed with an uninitialised-RAM read). Confirm first
    where the definition comes from (newlib-nano's ssp or elsewhere) and whether a constructor already
    sets it. Small to medium.
-4. [ ] **F3: move RP2040 onto `FlashKeymapStore`.** Write a `FlashBackend` over pico-sdk
+4. [x] **F3: move RP2040 onto `FlashKeymapStore`.** Write a `FlashBackend` over pico-sdk
    `flash_range_erase/program` (keeping the `~Copyable` IRQ-off critical section) and delete
    `ports/rp2040/KeymapStoreFlash.swift`'s own frame logic, so three store implementations remain
    instead of four. Brings the RP2040 family the shared store's power-loss guarantees (magic last,
    read-back verify). Medium; build-only verifiable plus the host tests.
-5. [ ] **F4: SysTick stall compensation (Cortex-M4 ports).** A flash stall longer than 1 ms loses
+5. [x] **F4: SysTick stall compensation (Cortex-M4 ports).** A flash stall longer than 1 ms loses
    `smkTickMs` time (see CLAUDE.md, "The SysTick ms clock loses time..."). Optional: use DWT CYCCNT
    to measure the stall and add the missed ticks back. Matters mostly for stm32f4 (a sector erase of
    hundreds of ms) and stm32wb (about 21 ms lost per erased page). Medium; worth it only if a timeout
    is seen to misbehave.
-6. [ ] **RP2350 last flash sector (pico2, pico2_w).** pico-sdk's default bond-bank offset keeps clear
+6. [x] **RP2350 last flash sector (pico2, pico2_w).** pico-sdk's default bond-bank offset keeps clear
    of the last sector on RP2350 (`btstack_flash_bank.h`: `PICO_FLASH_SIZE_BYTES - FLASH_SECTOR_SIZE -
    ...` on RP2350), apparently for the RP2350-E10 erratum workaround. SMK's keymap store *is* the last
    sector on every RP2040-family board. Read the erratum and decide whether pico2/pico2_w must move the
    keymap (and with it the bond banks) one sector lower. Investigation first; small.
+
+7. [ ] **Stack-protector guard on the RP2040 family.** Item 3 covered the four hand-rolled ARM ports
+   only. pico-sdk does not seed `__stack_chk_guard` either (no `stack_chk` anywhere in `~/pico-sdk/src`),
+   so the five RP2040-family builds most likely still use newlib-nano's zero `.bss` word. Confirm with
+   `nm`, then seed it in `ports/rp2040/platform/platform_glue.c` `main()` from the ROSC random bit
+   (RP2040) / TRNG (RP2350), the same way. Small.
 
 ## Known gaps, documented, no fix planned yet
 

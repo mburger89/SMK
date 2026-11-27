@@ -723,8 +723,9 @@ expected size FAILs:
 
 ## 11. Follow-ups (not in this work)
 
-- F1: configurator: give COMMIT and ERASE a ≥ 5 s response timeout (`USBRawHIDTransport.swift:93`),
-  and check that the opcode echo in `response[1]` matches the request.
+- F1 (done, smk_configurator branch `commit-erase-timeout`): configurator: give COMMIT and ERASE a ≥ 5 s
+  response timeout (`USBRawHIDTransport.swift:93`), and check that the opcode echo in `response[1]` matches
+  the request.
 - F2 (done): RP2040 BLE boards: configure a TLV (or drop `le_device_db_tlv.c`), and move the bank area
   off the keymap sector on RP2040 (3.7). Done with pico-sdk's `pico_btstack_flash_bank` at flash
   size − 12 KB / − 8 KB; see CLAUDE.md, "BLE bond persistence on the RP2040 family".
