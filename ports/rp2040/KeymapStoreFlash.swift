@@ -20,14 +20,10 @@
 // platform/gpio_init_wrappers.c already uses for hardware/gpio.h's static
 // inline functions.
 //
-// PICO_FLASH_SIZE_BYTES is similarly a C-preprocessor macro Swift can't see
-// at all, and is genuinely board-specific (verified against
-// ~/pico-sdk/src/boards/include/boards/*.h: 2MB for pico.h/pico_w.h, 4MB
-// for pico2.h/pico2_w.h; smk_kbd_rp2040 reuses PICO_BOARD=pico as its
-// electrical descriptor per ports/rp2040/CMakeLists.txt, so it's 2MB too) —
-// read at runtime via smk_pico_flash_size_bytes() (also in
-// flash_irq_wrappers.c) rather than duplicating pico-sdk's per-board
-// numbers here.
+// The keymap sector's offset depends on PICO_FLASH_SIZE_BYTES (a board-
+// specific macro Swift cannot see) and on the RP2350-E10 spare sector, so it
+// comes from smk_keymap_store_offset() (flash_irq_wrappers.c, layout in
+// platform/smk_flash_layout.h).
 
 @_extern(c, "flash_range_erase")
 func flash_range_erase(_ flashOffset: UInt32, _ count: Int)
@@ -41,8 +37,8 @@ func smk_save_and_disable_interrupts() -> UInt32
 @_extern(c, "smk_restore_interrupts")
 func smk_restore_interrupts(_ savedIrq: UInt32)
 
-@_extern(c, "smk_pico_flash_size_bytes")
-func smk_pico_flash_size_bytes() -> UInt32
+@_extern(c, "smk_keymap_store_offset")
+func smk_keymap_store_offset() -> UInt32
 
 // XIP_BASE — verified against both
 // ~/pico-sdk/src/rp2040/hardware_regs/include/hardware/regs/addressmap.h
@@ -61,10 +57,11 @@ private let flashSectorSize: Int = 4096
 private let flashPageSize: Int = 256
 
 // Computed per-call (not a stored global) since it depends on a runtime
-// call into smk_pico_flash_size_bytes() — avoids relying on C-call-in-
-// global-initializer ordering in Embedded Swift.
+// call into C — avoids relying on C-call-in-global-initializer ordering in
+// Embedded Swift. The offset is the last sector, except on RP2350 A2 builds
+// where it is the one before (RP2350-E10, ports/rp2040/platform/smk_flash_layout.h).
 private func flashOffset() -> UInt32 {
-    smk_pico_flash_size_bytes() - UInt32(flashSectorSize)
+    smk_keymap_store_offset()
 }
 
 // Stays a heap array, unlike ESP32-C6's InlineArray stage: it is allocated

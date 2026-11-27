@@ -22,6 +22,7 @@
 #include "pico/stdlib.h"
 #include "hardware/sync.h"
 #include "hardware/flash.h"
+#include "smk_flash_layout.h"
 
 uint32_t smk_save_and_disable_interrupts(void) {
     return save_and_disable_interrupts();
@@ -33,4 +34,10 @@ void smk_restore_interrupts(uint32_t status) {
 
 uint32_t smk_pico_flash_size_bytes(void) {
     return PICO_FLASH_SIZE_BYTES;
+}
+
+// Flash offset of the keymap sector: last sector, or the one before it on
+// RP2350 A2-supported builds (see smk_flash_layout.h).
+uint32_t smk_keymap_store_offset(void) {
+    return SMK_KEYMAP_STORE_OFFSET;
 }

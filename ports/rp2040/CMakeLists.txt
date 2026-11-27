@@ -364,15 +364,23 @@ endif()
 
 # BLE bond persistence flash layout (all three BLE boards, which use
 # pico-sdk's pico_btstack_flash_bank). Two 4 KB banks, directly below the
-# keymap sector (the last 4 KB, KeymapStoreFlash.swift):
-#   bond bank 0 = flash size - 12 KB, bank 1 = flash size - 8 KB.
+# keymap sector (KeymapStoreFlash.swift, platform/smk_flash_layout.h):
+#   RP2040 family: bank 0 = flash size - 12 KB, bank 1 = - 8 KB, keymap = - 4 KB.
+#   pico2_w (RP2350, A2 supported): bank 0 = flash size - 16 KB, bank 1 = - 12 KB,
+#   keymap = - 8 KB, the last sector left alone for erratum RP2350-E10 (an A2
+#   bootrom erases it when a UF2 with the --abs-block workaround is dragged on).
 # pico-sdk's default (size - 8 KB, or size - 12 KB only on RP2350 A2) would
 # overlap the keymap sector. platform/smk_bond_tlv.c _Static_asserts that the
 # banks end exactly where the keymap sector begins.
+if(PICO_BOARD STREQUAL "pico2_w")
+    set(SMK_BOND_OFFSET_FROM_END 16384)
+else()
+    set(SMK_BOND_OFFSET_FROM_END 12288)
+endif()
 if(SMK_IS_KBD_RP2040 OR PICO_BOARD STREQUAL "pico_w" OR PICO_BOARD STREQUAL "pico2_w")
     target_compile_definitions(smk_rp2040 PRIVATE
         PICO_FLASH_BANK_TOTAL_SIZE=8192
-        "PICO_FLASH_BANK_STORAGE_OFFSET=(PICO_FLASH_SIZE_BYTES-12288)"
+        "PICO_FLASH_BANK_STORAGE_OFFSET=(PICO_FLASH_SIZE_BYTES-${SMK_BOND_OFFSET_FROM_END})"
     )
     if(NOT SMK_IS_KBD_RP2040)
         target_sources(smk_rp2040 PRIVATE platform/smk_bond_tlv.c)
