@@ -146,10 +146,10 @@ void smk_platform_poll(void) {
 // newlib's malloc grows the heap through _sbrk. libnosys's version starts at
 // `end` with no upper bound; this one uses the region above the stack that the
 // linker script exports and fails (ENOMEM) instead of running off the end of RAM.
-extern char __smk_heap_start, __smk_heap_end;
+extern char __smk_heap_start[], __smk_heap_end[];
 void *_sbrk(int incr) {
     static char *brk = 0;
-    if (brk == 0) brk = &__smk_heap_start;
+    if (brk == 0) brk = __smk_heap_start;
     if (incr < 0 || incr > (__smk_heap_end - brk)) {
         errno = ENOMEM;
         return (void *)-1;
