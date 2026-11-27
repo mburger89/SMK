@@ -41,6 +41,7 @@ samd21:$e9smk_swift13uartDebugInityyF
 samd21:smk_clock_init
 samd21:smk_samd21_nvm_wait_ready
 stm32f4:smk_clock_init
+stm32f4:smk_stm32f4_flash_wait_idle
 stm32wb:smk_clock_init
 stm32wb:smk_enable_lse_and_rf_wakeup_clock
 # The scan pacer's spin until the period has elapsed (ports/common/ScanIdle.swift),

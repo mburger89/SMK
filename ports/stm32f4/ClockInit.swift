@@ -86,10 +86,22 @@ struct PWR_CR {
     @ReadWrite(bits: 14..<16) var vos: VOS
 }
 
-// FLASH interface base 0x4002_3C00: ACR +0x00.
+// FLASH interface base 0x4002_3C00: ACR +0x00, KEYR +0x04, SR +0x0C, CR +0x10.
+// ACR is used here (wait states, caches); the rest by FlashBackend.swift.
+// SR is modelled twice at one offset: `sr` for the BSY poll, `srRaw` for the
+// error flags (write-1-to-clear).
 @RegisterBlock
 struct FlashBlock {
     @RegisterBlock(offset: 0x00) var acr: Register<FLASH_ACR>
+    @RegisterBlock(offset: 0x04) var keyr: Register<GPIOWord>
+    @RegisterBlock(offset: 0x0C) var sr: Register<FLASH_SR>
+    @RegisterBlock(offset: 0x0C) var srRaw: Register<GPIOWord>
+    @RegisterBlock(offset: 0x10) var cr: Register<GPIOWord>
+}
+
+@Register(bitWidth: 32)
+struct FLASH_SR {
+    @ReadOnly(bits: 16..<17, as: Bool.self) var bsy: BSY
 }
 
 @Register(bitWidth: 32)
@@ -98,11 +110,12 @@ struct FLASH_ACR {
     @ReadWrite(bits: 8..<9, as: Bool.self) var prften: PRFTEN
     @ReadWrite(bits: 9..<10, as: Bool.self) var icen: ICEN
     @ReadWrite(bits: 10..<11, as: Bool.self) var dcen: DCEN
+    @ReadWrite(bits: 12..<13, as: Bool.self) var dcrst: DCRST
 }
 
 let rcc = RCCBlock(unsafeAddress: 0x40023800)
 private let pwr = PWRBlock(unsafeAddress: 0x40007000)
-private let flash = FlashBlock(unsafeAddress: 0x40023C00)
+let flash = FlashBlock(unsafeAddress: 0x40023C00)
 
 private let pwrCrVosScale1: UInt32 = 0b11
 

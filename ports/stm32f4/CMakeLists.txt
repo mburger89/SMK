@@ -128,7 +128,7 @@ set(swift_srcs
     "${CMAKE_CURRENT_SOURCE_DIR}/../common/ScanIdle.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../common/SysTickClock.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/GPIOInit.swift"
-    "${CMAKE_CURRENT_SOURCE_DIR}/KeymapStoreStub.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/FlashBackend.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/UsbHid.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/Modifier.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/Debounce.swift"
@@ -146,6 +146,7 @@ set(swift_srcs
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/KeyEventProcessing.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/KeymapFrame.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/KeymapStorage.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/FlashKeymapStore.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/HIDTransport.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/ScanTiming.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/ReportQueue.swift"
@@ -228,6 +229,6 @@ target_sources(smk_stm32f4 PRIVATE
 )
 
 add_custom_command(TARGET smk_stm32f4 POST_BUILD
-    COMMAND arm-none-eabi-objcopy -O binary $<TARGET_FILE:smk_stm32f4> smk_stm32f4.bin
+    COMMAND arm-none-eabi-objcopy -O binary --gap-fill 0xFF $<TARGET_FILE:smk_stm32f4> smk_stm32f4.bin
     COMMENT "Generating smk_stm32f4.bin"
 )
