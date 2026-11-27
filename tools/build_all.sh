@@ -168,12 +168,12 @@ for i in "${!TARGETS[@]}"; do
   syms=$("$(tool_of "$t" nm)" "$(elf_of "$t")")
   case $t in
     pico|pico2)
-      if printf '%s\n' "$syms" | grep -q 'btstack_tlv_\|le_device_db_tlv\|pico_flash_bank'; then
+      if grep -q 'btstack_tlv_\|le_device_db_tlv\|pico_flash_bank' <<<"$syms"; then
         echo "FAIL bonds $t links a BTstack TLV or flash-bank symbol (no BLE on this board)"; fail=1
       else echo "PASS bonds $t no TLV/flash-bank symbols"; fi ;;
     *)
       for sym in btstack_tlv_set_instance le_device_db_tlv_configure btstack_tlv_flash_bank_init_instance pico_flash_bank_instance; do
-        if printf '%s\n' "$syms" | grep -q " T $sym\$"; then echo "PASS bonds $t $sym linked"
+        if grep -q " T $sym\$" <<<"$syms"; then echo "PASS bonds $t $sym linked"
         else echo "FAIL bonds $t $sym missing (bonds not persistent, or NULL TLV dereference)"; fail=1; fi
       done ;;
   esac
