@@ -140,10 +140,10 @@ func smk_stm32wb_flash_wait_idle() {
 @inline(never)
 func smk_stm32wb_flash_wait_not_suspended(_ timeout: UInt32) -> Int32 {
     let start = smk_now_ms()
-    while flash.sr.read().pesd {
-        if smk_now_ms() &- start >= timeout { return 0 }
-    }
-    return 1
+    // The loop condition is the (backward, conditional) exit test, which is
+    // what --check-polls looks for.
+    while flash.sr.read().pesd && smk_now_ms() &- start < timeout {}
+    return flash.sr.read().pesd ? 0 : 1
 }
 
 // 1-step lock on a hardware semaphore: spin until the read-lock returns
@@ -153,10 +153,12 @@ func smk_stm32wb_flash_wait_not_suspended(_ timeout: UInt32) -> Int32 {
 @inline(never)
 func smk_stm32wb_hsem_lock(_ sem: UInt32, _ timeout: UInt32) -> Int32 {
     let start = smk_now_ms()
+    var locked = false
     repeat {
-        if hsem.rlr[Int(sem)].read().value == hsemLocked { return 1 }
-    } while smk_now_ms() &- start < timeout
-    return 0
+        locked = hsem.rlr[Int(sem)].read().value == hsemLocked
+        if !locked { smk_isb() } // a real call keeps the retry a plain backward branch
+    } while !locked && smk_now_ms() &- start < timeout
+    return locked ? 1 : 0
 }
 
 private func hsemRelease(_ sem: Int) {
