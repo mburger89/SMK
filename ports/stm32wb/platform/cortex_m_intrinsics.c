@@ -47,3 +47,10 @@ void smk_cpu_sev(void) {
 void smk_cpu_wfe(void) {
     __WFE();
 }
+
+// Instruction synchronization barrier: orders the two stores of a flash
+// double-word program (FlashBackend.swift) and acts as a compiler barrier
+// between plain memory-mapped flash reads and the ECC-error flag check.
+void smk_isb(void) {
+    __ISB();
+}

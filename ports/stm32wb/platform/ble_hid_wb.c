@@ -259,6 +259,13 @@ typedef enum {
 
 static volatile cpu2_state_t cpu2_state = CPU2_STATE_RESET;
 
+// 1 once CPU2 has accepted SHCI_C2_BLE_Init (so its radio may be running and
+// SHCI commands are answered). FlashBackend.swift gates the CPU1/CPU2 flash
+// sharing protocol (SEM7, SHCI erase activity) on it.
+int smk_wb_cpu2_ready(void) {
+    return cpu2_state == CPU2_STATE_READY;
+}
+
 // Sends SHCI_OPCODE_C2_BLE_INIT, i.e. "start the BLE stack on CPU2 with this
 // configuration". shci.h:1192 declares
 //   SHCI_CmdStatus_t SHCI_C2_BLE_Init(SHCI_C2_Ble_Init_Cmd_Packet_t *pCmdPacket);

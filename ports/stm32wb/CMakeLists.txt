@@ -142,7 +142,7 @@ set(swift_srcs
     "${CMAKE_CURRENT_SOURCE_DIR}/../common/ScanIdle.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../common/SysTickClock.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/GPIOInit.swift"
-    "${CMAKE_CURRENT_SOURCE_DIR}/KeymapStoreStub.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/FlashBackend.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/UsbHid.swift"
     # IPCC hardware layer for the vendored mailbox transport (Task 6). Not
     # called by anything yet — Task 7 wires up the real CPU2 boot sequence.
@@ -167,6 +167,7 @@ set(swift_srcs
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/KeyEventProcessing.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/KeymapFrame.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/KeymapStorage.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/FlashKeymapStore.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/HIDTransport.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/ScanTiming.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/ReportQueue.swift"

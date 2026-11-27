@@ -44,6 +44,9 @@ stm32f4:smk_clock_init
 stm32f4:smk_stm32f4_flash_wait_idle
 stm32wb:smk_clock_init
 stm32wb:smk_enable_lse_and_rf_wakeup_clock
+stm32wb:smk_stm32wb_flash_wait_idle
+stm32wb:smk_stm32wb_flash_wait_not_suspended
+stm32wb:smk_stm32wb_hsem_lock
 # The scan pacer's spin until the period has elapsed (ports/common/ScanIdle.swift),
 # all ten ARM gate targets. ScanPacer.remainingUs inlines into it; the loop must survive.
 feather_nrf52840:smk_scan_idle

@@ -80,11 +80,30 @@ let pwr = WBPWR(unsafeAddress: 0x5800_0400)
 // in Voltage Range 1 (RM0434's flash latency table) — again confirmed via
 // ST's own SystemClock_Config for this board, which passes
 // FLASH_LATENCY_1 to HAL_RCC_ClockConfig for this identical HSE-32MHz case.
+//
+// ACR is used here (wait states, caches); the rest (KEYR 0x08, SR 0x10,
+// CR 0x14, ECCR 0x18, SFR 0x80) by FlashBackend.swift. SR is modelled twice
+// at one offset: `sr` for the BSY/CFGBSY/PESD polls, `srRaw` for the
+// error flags (write-1-to-clear).
 @RegisterBlock
 struct WBFlash {
     @RegisterBlock(offset: 0x00) var acr: Register<FLASH_ACR>
+    @RegisterBlock(offset: 0x08) var keyr: Register<GPIOWord>
+    @RegisterBlock(offset: 0x10) var sr: Register<FLASH_SR>
+    @RegisterBlock(offset: 0x10) var srRaw: Register<GPIOWord>
+    @RegisterBlock(offset: 0x14) var cr: Register<GPIOWord>
+    @RegisterBlock(offset: 0x18) var eccr: Register<GPIOWord>
+    @RegisterBlock(offset: 0x80) var sfr: Register<GPIOWord>
 }
-private let flash = WBFlash(unsafeAddress: 0x5800_4000)
+let flash = WBFlash(unsafeAddress: 0x5800_4000)
+
+// SR: BSY 16, CFGBSY 18, PESD 19 (stm32wb55xx.h FLASH_SR_*_Pos).
+@Register(bitWidth: 32)
+struct FLASH_SR {
+    @ReadOnly(bits: 16..<17, as: Bool.self) var bsy: BSY
+    @ReadOnly(bits: 18..<19, as: Bool.self) var cfgbsy: CFGBSY
+    @ReadOnly(bits: 19..<20, as: Bool.self) var pesd: PESD
+}
 
 // CRS: a standalone peripheral on WB (unlike RCC-embedded USB trim on some
 // STM32 families), base APB1PERIPH_BASE (0x40000000) + 0x6000. Confirmed
@@ -179,6 +198,9 @@ struct RCC_AHB2ENR {
 
 @Register(bitWidth: 32)
 struct RCC_AHB3ENR {
+    // HSEMEN (bit 19, RCC_AHB3ENR_HSEMEN_Pos): the hardware semaphores
+    // FlashBackend.swift uses to share flash with CPU2.
+    @ReadWrite(bits: 19..<20, as: Bool.self) var hsemen: HSEMEN
     @ReadWrite(bits: 20..<21, as: Bool.self) var ipccen: IPCCEN
 }
 
@@ -258,6 +280,8 @@ struct FLASH_ACR {
     @ReadWrite(bits: 8..<9, as: Bool.self) var prften: PRFTEN
     @ReadWrite(bits: 9..<10, as: Bool.self) var icen: ICEN
     @ReadWrite(bits: 10..<11, as: Bool.self) var dcen: DCEN
+    @ReadWrite(bits: 11..<12, as: Bool.self) var icrst: ICRST
+    @ReadWrite(bits: 12..<13, as: Bool.self) var dcrst: DCRST
 }
 private let flashAcrLatency1Ws: UInt32 = 0b001 // RM0434: 1 WS required >18MHz in Range 1
 
