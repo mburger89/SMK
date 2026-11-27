@@ -23,9 +23,12 @@
 //   or ONE double word; release semaphore 7; PRIMASK restore; check SR.
 //   end: wait idle, flush I/D caches, EraseActivity(OFF), lock, release SEM2.
 // PRIMASK is held only around a single unit (~22 ms per page, ~82 us per
-// double word) because CPU1 stalls on its own flash fetches meanwhile. Every
-// wait that depends on CPU2 has a 1-2 s timeout, and a timeout before an op
-// starts leaves that unit untouched, so a failed COMMIT keeps the old keymap.
+// double word) because CPU1 stalls on its own flash fetches meanwhile. The
+// waits on hardware state (semaphores 2 and 7, PESD) have a 1-2 s timeout, and
+// a timeout before an op starts leaves that unit untouched, so a failed
+// COMMIT keeps the old keymap. The two SHCI calls (SetFlashActivityControl,
+// EraseActivity) are NOT bounded: ST's shci_cmd_resp_wait has no timeout, the
+// same as SHCI_C2_BLE_Init, so a CPU2 that never answers hangs the caller.
 //
 // Until CPU2 is READY (smk_wb_cpu2_ready), no radio runs: the SHCI and SEM7
 // steps are skipped and only semaphore 2 is taken. That is the case for the
@@ -69,6 +72,8 @@ private let srClearMask: UInt32 = 0x0000_C3FB
 private let srErrorMask: UInt32 = 0x0000_43FA
 private let eccrEccd: UInt32 = 1 << 31
 private let eccrEcccie: UInt32 = 1 << 24
+// ECCR.SYSF_ECC: the failing address is in system flash, not user flash.
+private let eccrSysf: UInt32 = 1 << 20
 private let eccrAddrMask: UInt32 = 0x1_FFFF
 
 private let flashBase: Int = 0x0800_0000
@@ -109,14 +114,20 @@ nonisolated(unsafe) private var smkEccAddress: Int = 0
 @c
 func NMI_Handler() {
     let eccr = flash.eccr.read().value
-    if eccr & eccrEccd != 0 {
+    if eccr & eccrEccd != 0 && eccr & eccrSysf == 0 {
         // ADDR_ECC is the double-word address: 17 bits x 8 B = 1 MB (hardware check H6).
-        smkEccAddress = flashBase + Int(eccr & eccrAddrMask) * 8
-        smkEccHit = true
-        flash.eccr.write { $0.value = eccrEccd | (eccr & eccrEcccie) } // write 1 to clear ECCD
-        return
+        let address = flashBase + Int(eccr & eccrAddrMask) * 8
+        // Only a tear inside our own storage window is recoverable. A double
+        // error in code or rodata must not be silently resumed.
+        if address >= storageWindowStart && address < storageWindowEnd {
+            smkEccAddress = address
+            smkEccHit = true
+            flash.eccr.write { $0.value = eccrEccd | (eccr & eccrEcccie) } // write 1 to clear ECCD
+            return
+        }
     }
-    // Any other NMI source keeps the startup file's behaviour.
+    // Any other NMI source (or an ECC error elsewhere) keeps the startup
+    // file's behaviour.
     while true {}
 }
 
@@ -297,13 +308,20 @@ struct STM32WBFlashBackend: FlashBackend {
         smkEccHit = false
         var result = body(bytes.span)
         smk_isb() // compiler barrier: the reads above are done before the flag is read
-        if smkEccHit, size > 0, smkEccAddress >= base, smkEccAddress < base + size {
+        // One pass per page at most: each repair blanks one page, and a second
+        // torn page may only show up on the re-read.
+        var passes = size / page
+        while smkEccHit, passes > 0 {
+            passes -= 1
+            smkEccHit = false
+            guard size > 0, smkEccAddress >= base, smkEccAddress < base + size else { break }
             let unit = (smkEccAddress - base) / page * page
-            smkEccHit = false
             _ = erase(offset: unit, length: page)
-            result = body(bytes.span)
             smkEccHit = false
+            result = body(bytes.span)
+            smk_isb()
         }
+        smkEccHit = false
         return result
     }
 
