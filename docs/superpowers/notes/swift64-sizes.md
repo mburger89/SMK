@@ -42,6 +42,7 @@ flash = text+data, ram = data+bss (bytes). Cells: flash/ram.
 | review-fixes | 668184/545484 | 44996/3608 | 99668/8008 | 42896/3220 | 96532/7628 | 113440/6636 | 128080/10288 | 37404/4912 | 48232/9452 | 30688/3188 | 86992/11524 |
 | storage-A | 668184/545484 | 44996/3608 | 99668/8008 | 42896/3220 | 96532/7628 | 113440/6636 | 128080/10288 | 37404/4912 | 50892/9436 | 33204/3172 | 86992/11524 |
 | storage-B | 668184/545484 | 44996/3608 | 99668/8008 | 42896/3220 | 96532/7628 | 113440/6636 | 128080/10288 | 37404/4912 | 50892/9436 | 33204/3172 | 93968/10696 |
+| storage-AB-fixes | 668184/545484 | 44996/3608 | 99668/8008 | 42896/3220 | 96532/7628 | 113440/6636 | 128080/10288 | 37404/4912 | 50988/9436 | 33252/3172 | 94096/10704 |
 
 **2026-11-16, re-baseline.** The `6.4.2-check` and `6.4.2-sdk-2026-11-16` rows were built with Swift 6.4.2 on freshly re-cloned SDKs, now pinned in CLAUDE.md under Prerequisites → "Pinned SDK versions". The repo tree matched `phase3`. Five targets diverged from `phase3`, and none of it is Swift:
 - The Pico family (bundled TinyUSB) is byte-identical, so Swift 6.4.2 codegen didn't change.
