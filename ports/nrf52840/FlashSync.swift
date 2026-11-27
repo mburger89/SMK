@@ -24,6 +24,47 @@
 // All state shared between the callback (interrupt level) and the main loop
 // lives in one heap block accessed only through swift-mmio registers, so every
 // access is volatile.
+//
+// Why no stray slot can touch NVMC (interleavings of START, the high-priority
+// slot interrupt that preempts everything; the low-priority signals, delivered
+// only inside mpsl_low_priority_process, i.e. while the thread is in the wait
+// loop; and the thread). One CPU, so START runs atomically w.r.t. the thread
+// and the thread can be interrupted between any two instructions.
+//  * The `phase` word is (generation << 8 | code). START does NVMC work only
+//    if code == running and the plan's generation equals the phase generation;
+//    otherwise it returns ACTION_END and touches nothing.
+//  * The thread publishes an op as: phase = (gen+1, idle); fence; clear flags
+//    and write the plan fields and planGen; fence; phase = (gen+1, running).
+//    A START that lands before the last store sees idle and ends; one that
+//    lands after sees a complete plan. No START ever sees a half-written
+//    plan, so a partial erase of page 0 from a stale plan cannot happen.
+//  * A request issued from a stale view of `phase` (the thread read "running",
+//    START then ran the last step and ended the op, the thread requests) can
+//    still leave one EARLIEST slot pending after the op returned. That slot
+//    is harmless: its START finds code != running (or, if the next op already
+//    started, runs that op's step 0 from a complete plan, which is a legal
+//    slot for it). The next op's own first request then returns -EAGAIN
+//    ("already pending"), which means exactly that: it is not an error and
+//    never sets `rerequest`. The phase is re-read right before every request
+//    only to shrink that window; correctness does not depend on it.
+//  * Stale idle/rerequest flags (a late SESSION_IDLE of the previous op) are
+//    cleared while the phase is not running, before the new op's first
+//    request. A real signal for the new op can only arrive after that
+//    request. A stale flag that survives is harmless: it only triggers a
+//    re-request, which is either -EAGAIN (a slot is pending) or legitimate.
+//  * Two return structs: START's (ACTION_REQUEST/END) and one for the
+//    low-priority signals that is never written after init and so always says
+//    ACTION_NONE (anything else from low priority is an MPSL assert), even if
+//    START preempts a low-priority signal half way.
+//  * INVALID_RETURN is delivered in the context of the signal that returned the
+//    invalid value (mpsl_timeslot.h). Only START ever returns anything but
+//    NONE, so it is answered from START's struct with ACTION_END (inside a
+//    slot NONE would overstay the slot) and abort is set.
+// Separate persistent request structs are used for EARLIEST/NORMAL, EARLIEST/
+// HIGH and the in-slot NORMAL one: the header does not say MPSL copies the
+// request, so none of them is modified after init.
+
+import Synchronization
 
 @_extern(c, "mpsl_is_initialized")
 func mpsl_is_initialized() -> Bool
@@ -62,11 +103,14 @@ private let timeoutMaxUs: UInt32 = 256_000_000 - 1   // MPSL_TIMESLOT_EARLIEST_T
 // Whole-op deadline: a refused or starved op gives up and the store keeps its old keymap.
 private let opDeadlineMs: UInt32 = 10_000
 
-// phase values
+// phase code values (low byte of the phase word)
 private let phaseIdle: UInt32 = 0
 private let phaseRunning: UInt32 = 1
 private let phaseDone: UInt32 = 2
 private let phaseFailed: UInt32 = 3
+private let eagain: Int32 = -35 // -NRF_EAGAIN (nrf_errno.h)
+
+private func phaseWord(_ gen: UInt32, _ code: UInt32) -> UInt32 { (gen << 8) | code }
 
 @RegisterBlock
 struct FlashSyncState {
@@ -79,32 +123,36 @@ struct FlashSyncState {
     @RegisterBlock(offset: 0x14) var src: Register<GPIOWord>
     // Cursor and handshake.
     @RegisterBlock(offset: 0x18) var index: Register<GPIOWord>
-    @RegisterBlock(offset: 0x1C) var phase: Register<GPIOWord>
+    @RegisterBlock(offset: 0x1C) var phase: Register<GPIOWord>       // generation << 8 | code
     @RegisterBlock(offset: 0x20) var abort: Register<GPIOWord>
     @RegisterBlock(offset: 0x24) var rerequest: Register<GPIOWord>
     @RegisterBlock(offset: 0x28) var idle: Register<GPIOWord>
     @RegisterBlock(offset: 0x2C) var busy: Register<GPIOWord>
     @RegisterBlock(offset: 0x30) var sessionOpen: Register<GPIOWord>
     @RegisterBlock(offset: 0x34) var sessionId: Register<GPIOWord>
+    @RegisterBlock(offset: 0x38) var planGen: Register<GPIOWord>     // generation the plan belongs to
 }
 
 // One heap block, allocated once by smkFlashSyncInit:
-//   0x000 session context (96 B)   0x060 FlashSyncState (56 B)
-//   0x0A0 earliest request (16 B)  0x0B0 normal request (16 B)
-//   0x0C0 return parameters (8 B)
-private let blockBytes = 0xC8
+//   0x000 session context (96 B)   0x060 FlashSyncState (60 B)
+//   0x0A0 EARLIEST/NORMAL request  0x0B0 EARLIEST/HIGH request
+//   0x0C0 in-slot NORMAL request   (16 B each)
+//   0x0D0 START return parameters  0x0D8 low-priority return parameters (8 B each)
+private let blockBytes = 0xE0
 private let ctxOffset = 0x00
 private let stateOffset = 0x60
-private let earliestOffset = 0xA0
-private let normalOffset = 0xB0
-private let returnOffset = 0xC0
+private let earliestNormalOffset = 0xA0
+private let earliestHighOffset = 0xB0
+private let slotNormalOffset = 0xC0
+private let startReturnOffset = 0xD0
+private let lowReturnOffset = 0xD8
 
 nonisolated(unsafe) private var syncBlock: UInt = 0 // 0 = not initialized
 
 private var blockPointer: UnsafeMutableRawPointer { UnsafeMutableRawPointer(bitPattern: syncBlock)! }
 private var state: FlashSyncState { FlashSyncState(unsafeAddress: syncBlock + UInt(stateOffset)) }
 
-private func storeRequest(at offset: Int, type: UInt8, priority: UInt8, lengthOrDistance: UInt32, second: UInt32, earliest: Bool) {
+private func storeRequest(at offset: Int, type: UInt8, priority: UInt8, lengthOrDistance: UInt32, second: UInt32) {
     let p = blockPointer + offset
     // mpsl_timeslot_request_t: request_type @0, params @4; hfclk @4, priority @5,
     // earliest.length_us @8 / timeout_us @12, normal.distance_us @8 / length_us @12
@@ -123,12 +171,16 @@ func smkFlashSyncInit() {
     block.initializeMemory(as: UInt8.self, repeating: 0, count: blockBytes)
     guard mpsl_timeslot_session_count_set(block + ctxOffset, 1) == 0 else { return }
     syncBlock = UInt(bitPattern: block)
-    // First request of an op: EARLIEST (type 0).
-    storeRequest(at: earliestOffset, type: 0, priority: priorityNormal,
-                 lengthOrDistance: slotLengthUs, second: firstSlotTimeoutUs, earliest: true)
-    // Continuation: NORMAL (type 1), distance from the previous slot's start.
-    storeRequest(at: normalOffset, type: 1, priority: priorityNormal,
-                 lengthOrDistance: slotLengthUs, second: slotLengthUs, earliest: false)
+    // First request of an op: EARLIEST (type 0), NORMAL priority.
+    storeRequest(at: earliestNormalOffset, type: 0, priority: priorityNormal,
+                 lengthOrDistance: slotLengthUs, second: firstSlotTimeoutUs)
+    // Re-request after a refused slot: EARLIEST at HIGH priority, longest timeout.
+    storeRequest(at: earliestHighOffset, type: 0, priority: priorityHigh,
+                 lengthOrDistance: slotLengthUs, second: timeoutMaxUs)
+    // Continuation from inside a slot: NORMAL (type 1), distance from this slot's start.
+    storeRequest(at: slotNormalOffset, type: 1, priority: priorityNormal,
+                 lengthOrDistance: slotLengthUs, second: slotLengthUs)
+    // The low-priority return struct stays all zero: ACTION_NONE, forever.
 }
 
 private func plan(_ s: FlashSyncState) -> NvmcWorkPlan {
@@ -141,34 +193,42 @@ private func plan(_ s: FlashSyncState) -> NvmcWorkPlan {
 
 // The signal callback. START and the low-priority signals come from different
 // contexts (RTC0 interrupt vs mpsl_low_priority_process); it only touches the
-// shared block through volatile registers.
+// shared block through volatile registers. See the interleaving notes above.
 private func timeslotSignal(_ session: UInt8, _ signal: UInt32) -> UnsafeMutableRawPointer? {
     let s = state
-    let ret = blockPointer + returnOffset
-    var action = actionNone
-    if signal == signalStart {
-        if s.abort.read().value != 0 {
-            s.phase.write { $0.value = phaseFailed }
-            action = actionEnd
+    if signal == signalBlocked || signal == signalCancelled || signal == signalSessionIdle {
+        // Low-priority context: flags only, and the never-written NONE struct.
+        if signal == signalSessionIdle {
+            s.idle.write { $0.value = 1 }
         } else {
-            let p = plan(s)
-            let i = Int(s.index.read().value)
-            if let step = p.step(at: i) {
-                nvmcExecute(step, dst: Int(s.dst.read().value), src: Int(s.src.read().value))
-                s.index.write { $0.value = UInt32(i + 1) }
-            }
-            if i + 1 < p.stepCount {
-                action = actionRequest
-                ret.storeBytes(of: UInt32(UInt(bitPattern: blockPointer + normalOffset)), toByteOffset: 4, as: UInt32.self)
+            s.rerequest.write { $0.value = 1 }
+        }
+        return blockPointer + lowReturnOffset
+    }
+    let ret = blockPointer + startReturnOffset
+    var action = actionEnd // anything unexpected inside a slot ends it
+    if signal == signalStart {
+        let word = s.phase.read().value
+        if (word & 0xFF) == phaseRunning && s.planGen.read().value == (word >> 8) {
+            atomicMemoryFence(ordering: .sequentiallyConsistent)
+            if s.abort.read().value != 0 {
+                s.phase.write { $0.value = phaseWord(word >> 8, phaseFailed) }
             } else {
-                s.phase.write { $0.value = phaseDone }
-                action = actionEnd
+                let p = plan(s)
+                let i = Int(s.index.read().value)
+                if let step = p.step(at: i) {
+                    nvmcExecute(step, dst: Int(s.dst.read().value), src: Int(s.src.read().value))
+                    s.index.write { $0.value = UInt32(i + 1) }
+                }
+                if i + 1 < p.stepCount {
+                    action = actionRequest
+                    ret.storeBytes(of: UInt32(UInt(bitPattern: blockPointer + slotNormalOffset)), toByteOffset: 4, as: UInt32.self)
+                } else {
+                    s.phase.write { $0.value = phaseWord(word >> 8, phaseDone) }
+                }
             }
         }
-    } else if signal == signalBlocked || signal == signalCancelled {
-        s.rerequest.write { $0.value = 1 }
-    } else if signal == signalSessionIdle {
-        s.idle.write { $0.value = 1 }
+        // else: stray slot of a finished or not yet published op: end, touch nothing.
     } else if signal == signalInvalidReturn {
         s.abort.write { $0.value = 1 }
     }
@@ -176,20 +236,11 @@ private func timeslotSignal(_ session: UInt8, _ signal: UInt32) -> UnsafeMutable
     return ret
 }
 
+/// true = accepted, or -EAGAIN (a request is already pending: as good as accepted).
 private func requestEarliest(_ s: FlashSyncState, escalated: Bool) -> Bool {
-    if escalated {
-        // NCS escalation: a refused slot is re-requested at HIGH priority with
-        // the longest timeout (priority @5, timeout_us @12).
-        let p = blockPointer + earliestOffset
-        p.storeBytes(of: priorityHigh, toByteOffset: 5, as: UInt8.self)
-        p.storeBytes(of: timeoutMaxUs, toByteOffset: 12, as: UInt32.self)
-    }
-    let rc = mpsl_timeslot_request(UInt8(truncatingIfNeeded: s.sessionId.read().value), UnsafeRawPointer(blockPointer + earliestOffset))
-    // Next ops start at NORMAL again.
-    let p = blockPointer + earliestOffset
-    p.storeBytes(of: priorityNormal, toByteOffset: 5, as: UInt8.self)
-    p.storeBytes(of: firstSlotTimeoutUs, toByteOffset: 12, as: UInt32.self)
-    return rc == 0
+    let request = blockPointer + (escalated ? earliestHighOffset : earliestNormalOffset)
+    let rc = mpsl_timeslot_request(UInt8(truncatingIfNeeded: s.sessionId.read().value), UnsafeRawPointer(request))
+    return rc == 0 || rc == eagain
 }
 
 /// Waits (in main context) until the op's session is idle again. MPSL's
@@ -206,7 +257,8 @@ func smk_nrf_flash_sync_wait() -> Bool {
     var doneSeenAt: UInt32? = nil
     while true {
         mpsl_low_priority_process()
-        let phase = s.phase.read().value
+        let word = s.phase.read().value
+        let phase = word & 0xFF
         let idle = s.idle.read().value != 0
         // The flash work is complete at phaseDone; SESSION_IDLE only says MPSL
         // is ready for the next request. Do not fail a finished op if that
@@ -219,11 +271,13 @@ func smk_nrf_flash_sync_wait() -> Bool {
         }
         if phase == phaseFailed { return false }
         // Session went idle (or a request was refused) before the op finished:
-        // ask again, at HIGH priority.
+        // ask again, at HIGH priority. Clear first, re-read the phase right
+        // before requesting; -EAGAIN (already pending) is not a failure and
+        // does not ask for another request.
         if phase == phaseRunning && (idle || s.rerequest.read().value != 0) {
             s.idle.write { $0.value = 0 }
             s.rerequest.write { $0.value = 0 }
-            if !requestEarliest(s, escalated: true) { s.rerequest.write { $0.value = 1 } }
+            if s.phase.read().value == word && !requestEarliest(s, escalated: true) { return false }
         }
         if smk_now_ms() &- start >= opDeadlineMs { return false }
     }
@@ -245,6 +299,14 @@ func nrfFlashSyncRun(_ plan: NvmcWorkPlan, dst: Int, src: Int) -> Bool? {
         s.sessionId.write { $0.value = UInt32(id) }
         s.sessionOpen.write { $0.value = 1 }
     }
+    // Publish the op: not-running first, so a stray START ends without NVMC
+    // work while the plan is half written; running last.
+    let gen = (s.phase.read().value >> 8) &+ 1
+    s.phase.write { $0.value = phaseWord(gen, phaseIdle) }
+    atomicMemoryFence(ordering: .sequentiallyConsistent)
+    s.abort.write { $0.value = 0 }
+    s.rerequest.write { $0.value = 0 }
+    s.idle.write { $0.value = 0 }
     s.kind.write { $0.value = plan.kind == .erase ? 0 : 1 }
     s.firstOffset.write { $0.value = UInt32(truncatingIfNeeded: plan.firstOffset) }
     s.pageSize.write { $0.value = UInt32(truncatingIfNeeded: plan.pageSize) }
@@ -252,19 +314,21 @@ func nrfFlashSyncRun(_ plan: NvmcWorkPlan, dst: Int, src: Int) -> Bool? {
     s.dst.write { $0.value = UInt32(truncatingIfNeeded: dst) }
     s.src.write { $0.value = UInt32(truncatingIfNeeded: src) }
     s.index.write { $0.value = 0 }
-    s.abort.write { $0.value = 0 }
-    s.rerequest.write { $0.value = 0 }
-    s.idle.write { $0.value = 0 }
-    s.phase.write { $0.value = phaseRunning }
+    s.planGen.write { $0.value = gen }
+    atomicMemoryFence(ordering: .sequentiallyConsistent)
+    s.phase.write { $0.value = phaseWord(gen, phaseRunning) }
+    atomicMemoryFence(ordering: .sequentiallyConsistent)
 
     var ok = requestEarliest(s, escalated: false) && smk_nrf_flash_sync_wait()
     if !ok {
-        // Stop any further slot from touching flash, then drop the session
-        // (a slot in progress finishes first; a scheduled one is cancelled).
+        // Stop any further slot from touching flash (phase is no longer
+        // running), then drop the session (a slot in progress finishes first;
+        // a scheduled one is cancelled).
+        s.phase.write { $0.value = phaseWord(gen, phaseFailed) }
+        atomicMemoryFence(ordering: .sequentiallyConsistent)
         s.abort.write { $0.value = 1 }
         _ = mpsl_timeslot_session_close(UInt8(truncatingIfNeeded: s.sessionId.read().value))
         s.sessionOpen.write { $0.value = 0 }
-        s.phase.write { $0.value = phaseFailed }
         ok = false
     }
     return ok

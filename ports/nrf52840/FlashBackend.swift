@@ -18,7 +18,8 @@
 // Two ways to run the steps, picked at runtime:
 //  * direct (feather always; the dk when MPSL is not initialized): steps back
 //    to back from the main loop, interrupts enabled, so SysTick and USB are
-//    serviced between steps. Feather references no MPSL symbol at all.
+//    serviced between steps. Feather links MPSL's core (the SDC transport polls
+//    mpsl_low_priority_process) but no mpsl_timeslot_* symbol.
 //  * timeslot (the dk with MPSL running, FlashSync.swift): the radio is
 //    scheduled by MPSL, and a stalled CPU would wreck a connection event, so
 //    each step runs inside its own granted timeslot.
@@ -126,6 +127,9 @@ struct NrfFlashBackend: FlashBackend {
     let size: Int
     var eraseUnit: Int { flashPage }
     var programUnit: Int { 4 }
+    // A torn partial erase can leave cells that read 0xFF but are not erased
+    // until the pulses have summed to 85 ms, so never trust a blank read.
+    var eraseEvenIfBlank: Bool { true }
 
     init(start: Int, end: Int, windowStart: Int, windowEnd: Int) {
         if start >= windowStart, end > start, end <= windowEnd,
