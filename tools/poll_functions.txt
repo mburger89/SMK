@@ -36,6 +36,12 @@ samd21:$e9smk_swift0A11SettleDelayyyF
 stm32f4:$e9smk_swift0A11SettleDelayyyF
 stm32wb:$e9smk_swift0A11SettleDelayyyF
 # Register poll loops:
+feather_nrf52840:smk_nrf_nvmc_wait_ready
+nrf52840dk:smk_nrf_nvmc_wait_ready
+# The MPSL-timeslot flash wait must keep its loop and its call to mpsl_low_priority_process
+# (the BLOCKED/CANCELLED/IDLE signals only arrive through it).
+nrf52840dk:smk_nrf_flash_sync_wait
+nrf52840dk:smk_nrf_flash_sync_wait>mpsl_low_priority_process
 samd21:$e9smk_swift11uartPutChar33_C0237CF54CB90E34A3F222823F4AC252LLyys5UInt8VF
 samd21:$e9smk_swift13uartDebugInityyF
 samd21:smk_clock_init
