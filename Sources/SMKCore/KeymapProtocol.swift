@@ -17,9 +17,8 @@ let smkKeymapStatusOk: UInt8 = 0x00
 let smkKeymapStatusErr: UInt8 = 0x01
 
 // Real storage backends are same-module Swift conformers of KeymapStorage
-// (NVSKeymapStorage in Sources/smk/KeymapStoreNVS.swift, FlashKeymapStorage
-// in ports/rp2040/KeymapStoreFlash.swift, StubKeymapStorage in the other
-// ports' KeymapStoreStub.swift); each flat-compiles alongside this file and
+// (NVSKeymapStorage in Sources/smk/KeymapStoreNVS.swift, FlashKeymapStore
+// over a per-port FlashBackend in ports/*/FlashBackend.swift); each flat-compiles alongside this file and
 // exports `platformKeymapStorage`.
 
 // Testable core of the dispatch logic. Storage is injected as an

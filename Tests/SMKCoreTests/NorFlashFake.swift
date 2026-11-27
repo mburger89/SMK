@@ -19,6 +19,7 @@ final class NorFlashFake: FlashBackend {
         Geometry(programUnit: 8, eraseUnit: 4096, size: 4096),    // WB
         Geometry(programUnit: 4, eraseUnit: 16384, size: 16384),  // F4
         Geometry(programUnit: 64, eraseUnit: 256, size: 4096),    // SAMD21
+        Geometry(programUnit: 256, eraseUnit: 4096, size: 4096),  // RP2040 / RP2350
     ]
 
     var bytes: [UInt8]

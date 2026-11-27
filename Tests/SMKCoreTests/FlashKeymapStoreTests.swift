@@ -46,6 +46,30 @@ private func loaded(_ store: FlashKeymapStore<NorFlashFake>, capacity: Int = 500
         #expect(fake.violations.isEmpty)
     }
 
+    /// A frame as the pre-F3 RP2040 store wrote it: stage zero-filled, header
+    /// plus payload, zero padding to a whole 256-byte page, rest of the sector
+    /// erased. The shared store must still load it and replace it.
+    @Test
+    func framesWrittenByTheOldRp2040StoreStillLoad() {
+        let g = Geo(programUnit: 256, eraseUnit: 4096, size: 4096)
+        let fake = NorFlashFake(g)
+        let data = payload(300, seed: 9)
+        var stage = [UInt8](repeating: 0, count: smkKeymapFrameLen)
+        for i in 0..<data.count { stage[11 + i] = data[i] }
+        var header = stage.mutableSpan
+        smkKeymapFrameWriteHeader(&header, payloadLen: data.count, crc32: smkCrc32(data.span))
+        let programLen = (11 + data.count + 255) / 256 * 256
+        for i in 0..<programLen { fake.bytes[i] = stage[i] }
+
+        let store = FlashKeymapStore(backend: fake)
+        #expect(loaded(store) == data)
+
+        let next = payload(500, seed: 4)
+        #expect(upload(store, next) == 0)
+        #expect(loaded(FlashKeymapStore(backend: fake)) == next)
+        #expect(fake.violations.isEmpty)
+    }
+
     @Test(arguments: NorFlashFake.geometries)
     func wrongCrcTouchesNothing(g: Geo) {
         let fake = NorFlashFake(g)

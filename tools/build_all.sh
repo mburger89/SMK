@@ -173,10 +173,25 @@ for i in "${!TARGETS[@]}"; do
   else echo "PASS store $t no mpsl_timeslot_*/bond TLV symbols"; fi
 done
 
+# RP2040-family keymap store (design F3): the shared FlashKeymapStore sits over ports/rp2040/FlashBackend.swift,
+# whose sector comes from smk_keymap_store_offset(): the last 4 KB sector, or the one before it on RP2350
+# (erratum RP2350-E10 keeps the last sector free, ports/rp2040/platform/smk_flash_layout.h). The function is
+# one literal load, so the expected offset is read straight from its disassembly.
+rp_store_off() { case $1 in pico|pico_w|smk_kbd_rp2040) echo 001ff000 ;; pico2|pico2_w) echo 003fe000 ;; esac; }
+for i in "${!TARGETS[@]}"; do
+  t=${TARGETS[$i]}
+  [ -n "$(rp_store_off "$t")" ] || continue
+  [ "${FLASH[$i]}" = FAIL ] && continue
+  dis=$("$(tool_of "$t" objdump)" -d "$(elf_of "$t")")
+  body=$(awk '/<smk_keymap_store_offset>:/ {f=1; next} f && /^$/ {exit} f' <<<"$dis")
+  if grep -q "\.word	0x$(rp_store_off "$t")" <<<"$body"; then echo "PASS store $t smk_keymap_store_offset = 0x$(rp_store_off "$t")"
+  else echo "FAIL store $t smk_keymap_store_offset is not 0x$(rp_store_off "$t")"; fail=1; fi
+done
+
 # RP2040-family BLE bond persistence (design F2): the three BLE boards link le_device_db_tlv.c, which
 # dereferences its TLV unconditionally, so each must link a TLV setup (pico_w/pico2_w via pico-sdk's
 # btstack_cyw43_init, smk_kbd_rp2040 via platform/smk_bond_tlv.c) and the pico-sdk flash bank under it.
-# The bank placement itself (size - 12 KB / - 8 KB, directly below the keymap sector) is pinned by
+# The bank placement itself (directly below the keymap sector) is pinned by
 # _Static_asserts in ports/rp2040/platform/smk_bond_tlv.c. Plain pico/pico2 have no BLE: none of it may link.
 for i in "${!TARGETS[@]}"; do
   t=${TARGETS[$i]}

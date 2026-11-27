@@ -177,7 +177,7 @@ void tud_hid_set_report_cb(uint8_t instance, uint8_t report_id,
 // from the main loop (kb_usb_task, an @c Swift function in each port's
 // UsbHid.swift) rather than from inside the USB callback itself --
 // smk_keymap_dispatch_packet can trigger a multi-ms flash erase+program
-// (e.g. FlashKeymapStorage.commit in the RP2040 KeymapStoreFlash.swift), which must
+// (e.g. FlashKeymapStore.commit over the RP2040 FlashBackend.swift), which must
 // not block the USB stack's own callback context.
 void smk_keymap_usb_service(void) {
     if (!s_packet_pending) {

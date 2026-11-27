@@ -131,7 +131,8 @@ set(SHARED_SWIFT_SRCS
     "${CMAKE_CURRENT_SOURCE_DIR}/GPIOInit.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/UsbHid.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/PlatformConfig.swift"
-    "${CMAKE_CURRENT_SOURCE_DIR}/KeymapStoreFlash.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/FlashBackend.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/FlashKeymapStore.swift"
 )
 
 set(PLATFORM_C_SRCS
@@ -364,7 +365,7 @@ endif()
 
 # BLE bond persistence flash layout (all three BLE boards, which use
 # pico-sdk's pico_btstack_flash_bank). Two 4 KB banks, directly below the
-# keymap sector (KeymapStoreFlash.swift, platform/smk_flash_layout.h):
+# keymap sector (FlashBackend.swift, platform/smk_flash_layout.h):
 #   RP2040 family: bank 0 = flash size - 12 KB, bank 1 = - 8 KB, keymap = - 4 KB.
 #   pico2_w (RP2350, A2 supported): bank 0 = flash size - 16 KB, bank 1 = - 12 KB,
 #   keymap = - 8 KB, the last sector left alone for erratum RP2350-E10 (an A2

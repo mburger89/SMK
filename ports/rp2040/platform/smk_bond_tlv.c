@@ -19,7 +19,7 @@
 
 // Layout: [bank0 4K][bank1 4K][keymap 4K] then, on RP2350 A2 builds only, one
 // spare sector for erratum RP2350-E10 (smk_flash_layout.h). The keymap sector
-// is SMK_KEYMAP_STORE_OFFSET (KeymapStoreFlash.swift).
+// is SMK_KEYMAP_STORE_OFFSET (FlashBackend.swift).
 _Static_assert(PICO_FLASH_BANK_TOTAL_SIZE == 2 * FLASH_SECTOR_SIZE,
                "bond banks must be two flash sectors");
 _Static_assert(PICO_FLASH_BANK_STORAGE_OFFSET + PICO_FLASH_BANK_TOTAL_SIZE

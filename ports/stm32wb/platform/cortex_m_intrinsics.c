@@ -10,7 +10,7 @@
 // `@_extern(c, ...)` to bind to. This is the exact same problem (and the
 // exact same solution) as ports/rp2040/platform/flash_irq_wrappers.c, which
 // wraps pico-sdk's `static inline` interrupt-disable functions for
-// KeymapStoreFlash.swift, and ports/rp2040/platform/gpio_init_wrappers.c.
+// ports/rp2040/FlashBackend.swift, and ports/rp2040/platform/gpio_init_wrappers.c.
 //
 // Everything else in the IPCC hardware layer — every register poke, the
 // channel dispatch, the NVIC enables, both IRQ vectors — is Swift

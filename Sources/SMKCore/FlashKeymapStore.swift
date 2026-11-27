@@ -4,9 +4,9 @@
 // docs/superpowers/specs/2026-11-26-flash-keymap-storage-design.md
 //
 // Listed only in the ports that use it (samd21, stm32f4, stm32wb,
-// nrf52840) — the second exception to the "six lists" rule, same as
-// IdlePolicy.swift: esp32c6 and the RP2040 family have their own stores
-// and would only carry dead code.
+// nrf52840, rp2040) — the second exception to the "six lists" rule, same as
+// IdlePolicy.swift: esp32c6 has its own NVS store and would only carry
+// dead code.
 
 /// One contiguous flash region owned by a store. Conformers are tiny
 /// per-port value types; test fakes are classes.

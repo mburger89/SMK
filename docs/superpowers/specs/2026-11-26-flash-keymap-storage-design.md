@@ -728,8 +728,9 @@ expected size FAILs:
 - F2 (done): RP2040 BLE boards: configure a TLV (or drop `le_device_db_tlv.c`), and move the bank area
   off the keymap sector on RP2040 (3.7). Done with pico-sdk's `pico_btstack_flash_bank` at flash
   size − 12 KB / − 8 KB; see CLAUDE.md, "BLE bond persistence on the RP2040 family".
-- F3: move RP2040 onto `FlashKeymapStore` (a backend over `flash_range_*`), unifying four stores
-  into three.
 - F4 (done): SysTick stall compensation using DWT CYCCNT on the Cortex-M4 ports (`ports/common/SysTickClock.swift`; samd21 unchanged).
+- F3 (done): RP2040 moved onto `FlashKeymapStore` (`ports/rp2040/FlashBackend.swift`, a backend over
+  `flash_range_*`), unifying four stores into two (NVS on esp32c6, `FlashKeymapStore` everywhere else).
+  The frame format is unchanged, so frames written by the old RP2040 store still load.
 
 The running list of open work (these items plus the rest) is `docs/superpowers/notes/follow-ups.md`.

@@ -39,7 +39,7 @@
 // now plain Swift — see ports/rp2040/PlatformConfig.swift. No C prototypes
 // needed here (same-module Swift-to-Swift calls from Main.swift).
 
-// Runtime keymap store (ports/rp2040/KeymapStoreFlash.swift, flash-backed)
+// Runtime keymap store (ports/rp2040/FlashBackend.swift, flash-backed)
 // and its BLE/USB dispatch (Sources/SMKCore/KeymapProtocol.swift) are
 // implemented directly in Swift for this target. No C prototypes here for
 // smk_keymap_dispatch_packet:
