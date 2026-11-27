@@ -106,7 +106,7 @@ done
 # per target that has one: (i) the no-op StubKeymapStorage is gone, (ii) no .got section in RAM (a GOT
 # placed at _edata, past what Reset_Handler copies, left Swift's stack-guard pointer uninitialised;
 # it must be merged into flash), (iii) the linker reserves the store at its documented address.
-store_addr() { case $1 in samd21) echo 0003f000 ;; stm32f4) echo 08004000 ;; esac; }
+store_addr() { case $1 in samd21) echo 0003f000 ;; stm32f4) echo 08004000 ;; stm32wb) echo 0806f000 ;; esac; }
 for i in "${!TARGETS[@]}"; do
   t=${TARGETS[$i]}
   [ -n "$(store_addr "$t")" ] || continue
@@ -120,6 +120,17 @@ for i in "${!TARGETS[@]}"; do
   got=$("$(tool_of "$t" nm)" "$(elf_of "$t")" | awk '$NF=="__smk_keymap_store_start" {print $1}')
   if [ "$got" = "$(store_addr "$t")" ]; then echo "PASS store $t __smk_keymap_store_start = 0x$got"
   else echo "FAIL store $t __smk_keymap_store_start is '${got:-missing}', expected $(store_addr "$t")"; fail=1; fi
+done
+
+# stm32wb extra: the ECC double-error NMI handler must be ours (the startup file's weak default is an
+# infinite loop, which would hang boot on one torn double word).
+for i in "${!TARGETS[@]}"; do
+  [ "${TARGETS[$i]}" = stm32wb ] || continue
+  [ "${FLASH[$i]}" = FAIL ] && continue
+  t=stm32wb
+  ty=$("$(tool_of "$t" nm)" "$(elf_of "$t")" | awk '$NF=="NMI_Handler" {print $2}')
+  if [ "$ty" = T ]; then echo "PASS store $t NMI_Handler is a strong definition"
+  else echo "FAIL store $t NMI_Handler nm type '${ty:-missing}', expected T (weak startup default linked?)"; fail=1; fi
 done
 
 if SMK_HOST_TESTS_ONLY=1 swift test >build_gate/swift-test.log 2>&1; then echo "PASS swift test"; else echo "FAIL swift test (build_gate/swift-test.log)"; fail=1; fi

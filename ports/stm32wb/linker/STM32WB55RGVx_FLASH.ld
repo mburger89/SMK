@@ -69,6 +69,11 @@ SECTIONS
        static link with no dynamic loader, so it is final at link time: keep it in
        flash instead of letting .data's *(.data*) copy it into RAM. Must precede .data. */
     *(.data.rel.ro .data.rel.ro.*)
+    /* Likewise the GOT (Swift's stack protector reaches __stack_chk_guard
+       through it). As an orphan it landed at _edata, just past the range
+       Reset_Handler copies to RAM, so the guard pointer was whatever SRAM
+       held at power-on. Final at link time, so it lives in flash. */
+    *(.got .got.plt)
     *(.glue_7)
     *(.glue_7t)
     *(.eh_frame)
