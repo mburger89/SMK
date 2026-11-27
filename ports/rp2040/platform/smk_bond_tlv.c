@@ -7,7 +7,8 @@
 // Pico W / Pico 2 W get their TLV from pico-sdk's btstack_cyw43_init() (called
 // by cyw43_arch_init()), over the same pico_flash_bank_instance(); they only
 // use the _Static_asserts below. smk_kbd_rp2040 has its own UART transport and
-// calls smk_rp2040_bond_tlv_setup() from init_ble_hid() before hci_init().
+// calls smk_rp2040_bond_tlv_setup() from init_ble_hid() right after
+// hci_init() and before smk_ble_hid_gatt_setup() (so before sm_init()).
 //
 // C because btstack_tlv_flash_bank_t (in ports/common/smk_btstack_tlv.c)
 // depends on BTstack config macros; this file only forwards to it.
