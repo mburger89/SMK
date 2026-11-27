@@ -16,6 +16,7 @@
 // Embedded-Swift stdlib stubs come from the shared
 // ports/common/embedded_swift_glue.c.
 
+#include <errno.h>
 #include <stdint.h>
 
 extern void smk_clock_init(void); // DFLL48M bring-up (ports/samd21/ClockInit.swift)
@@ -139,6 +140,23 @@ void kb_log(const char *msg) {
 // cooperative service calls remain here.
 void smk_platform_poll(void) {
     kb_usb_task();
+}
+
+// --- Heap -------------------------------------------------------------------
+// newlib's malloc grows the heap through _sbrk. libnosys's version starts at
+// `end` with no upper bound; this one uses the region above the stack that the
+// linker script exports and fails (ENOMEM) instead of running off the end of RAM.
+extern char __smk_heap_start, __smk_heap_end;
+void *_sbrk(int incr) {
+    static char *brk = 0;
+    if (brk == 0) brk = &__smk_heap_start;
+    if (incr < 0 || incr > (__smk_heap_end - brk)) {
+        errno = ENOMEM;
+        return (void *)-1;
+    }
+    char *prev = brk;
+    brk += incr;
+    return prev;
 }
 
 // --- Connection-mode config ------------------------------------------------

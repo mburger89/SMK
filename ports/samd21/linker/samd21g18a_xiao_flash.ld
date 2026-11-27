@@ -143,7 +143,6 @@ SECTIONS
         . = ALIGN(4);
         _ebss = . ;
         _ezero = .;
-        end = .;
     } > ram
 
     /* stack section */
@@ -156,7 +155,13 @@ SECTIONS
         _estack = .;
     } > ram
 
-    . = ALIGN(4);
+    /* The malloc heap lives ABOVE the stack, from _estack to the end of RAM
+       (~23 KB). It used to start at `end` (right after .bss) and grow up
+       toward the stack, sharing one 8 KB window with it. `_sbrk` in
+       platform_glue.c reads these two symbols and refuses to pass the end. */
+    . = ALIGN(8);
+    __smk_heap_start = . ;
+    __smk_heap_end = ORIGIN(ram) + LENGTH(ram);
     _end = . ;
 
     ASSERT(_etext + SIZEOF(.relocate) <= __smk_keymap_store_start,
