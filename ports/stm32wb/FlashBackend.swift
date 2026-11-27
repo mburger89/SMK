@@ -308,21 +308,30 @@ struct STM32WBFlashBackend: FlashBackend {
         smkEccHit = false
         var result = body(bytes.span)
         smk_isb() // compiler barrier: the reads above are done before the flag is read
-        // One pass per page at most: each repair blanks one page, and a second
-        // torn page may only show up on the re-read.
+        // One repair per page at most: each blanks one page, and a second torn
+        // page may only show up on the re-read.
         var passes = size / page
-        while smkEccHit, passes > 0 {
+        while passes > 0 && repairTornPage() {
             passes -= 1
-            smkEccHit = false
-            guard size > 0, smkEccAddress >= base, smkEccAddress < base + size else { break }
-            let unit = (smkEccAddress - base) / page * page
-            _ = erase(offset: unit, length: page)
-            smkEccHit = false
             result = body(bytes.span)
             smk_isb()
         }
         smkEccHit = false
         return result
+    }
+
+    /// If the NMI saw an ECC error inside this region, erases that page and
+    /// returns true (the caller reads again). Kept out of line: withContents
+    /// is generic and specialised per caller, and this must not be repeated.
+    @inline(never)
+    private func repairTornPage() -> Bool {
+        guard smkEccHit else { return false }
+        smkEccHit = false
+        guard size > 0, smkEccAddress >= base, smkEccAddress < base + size else { return false }
+        let unit = (smkEccAddress - base) / page * page
+        _ = erase(offset: unit, length: page)
+        smkEccHit = false
+        return true
     }
 
     func erase(offset: Int, length: Int) -> Bool {
