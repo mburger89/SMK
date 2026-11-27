@@ -175,10 +175,12 @@ into the bootloader-preserved data area. UF2 (`USER_FLASH_END`) would refuse tho
   (`ports/rp2040/platform/btstack_config.h:43` defines `NVM_NUM_DEVICE_DB_ENTRIES`; the pico_w,
   pico2_w and smk_kbd_rp2040 ELFs contain `le_device_db_tlv_store` but no `btstack_tlv_set_instance`
   or `le_device_db_tlv_configure`). By 3.6, the first bond store would dereference NULL. This is
-  unverified on hardware and out of scope (RP2040 must not change). See follow-up F2. Relatedly,
+  unverified on hardware. **Fixed by follow-up F2** (confirmed: `le_device_db_tlv_store` calls
+  through the NULL impl pointer, since `btstack_assert` is a no-op without `HAVE_ASSERT`; also,
+  pico_w/pico2_w never linked `pico_btstack_cyw43`, so `hci_init` never ran). Relatedly,
   pico-sdk's default bank location on RP2040 (`PICO_FLASH_BANK_STORAGE_OFFSET` = flash size − 8 KB,
   `pico/btstack_flash_bank.h:23-28`) overlaps the RP2040 keymap sector (flash size − 4 KB), so
-  turning on pico-sdk's TLV there would need a move.
+  turning on pico-sdk's TLV there needed a move: the banks are now at size − 12 KB / − 8 KB.
 - **The configurator's 1000 ms response timeout** (3.1) is tight for an nRF COMMIT under BLE load
   and for an STM32F4 16 KB erase at datasheet maximum. See risk R1 and follow-up F1.
 
@@ -723,8 +725,9 @@ expected size FAILs:
 
 - F1: configurator: give COMMIT and ERASE a ≥ 5 s response timeout (`USBRawHIDTransport.swift:93`),
   and check that the opcode echo in `response[1]` matches the request.
-- F2: RP2040 BLE boards: configure a TLV (or drop `le_device_db_tlv.c`), and move the bank area
-  off the keymap sector on RP2040 (3.7).
+- F2 (done): RP2040 BLE boards: configure a TLV (or drop `le_device_db_tlv.c`), and move the bank area
+  off the keymap sector on RP2040 (3.7). Done with pico-sdk's `pico_btstack_flash_bank` at flash
+  size − 12 KB / − 8 KB; see CLAUDE.md, "BLE bond persistence on the RP2040 family".
 - F3: move RP2040 onto `FlashKeymapStore` (a backend over `flash_range_*`), unifying four stores
   into three.
 - F4: optional SysTick stall compensation using DWT CYCCNT on the Cortex-M4 ports.
