@@ -17,8 +17,12 @@
 
 static btstack_tlv_flash_bank_t smk_tlv_context;
 
-// ports/common/BtstackFlashBank.swift
+#ifndef SMK_BOND_NO_SPARE_ERASE
+// ports/common/BtstackFlashBank.swift. Not defined on the RP2040 family,
+// whose pico-sdk bank erases through flash_safe_execute at runtime
+// (SMK_BOND_NO_SPARE_ERASE, set by ports/rp2040/CMakeLists.txt).
 extern void smk_bond_erase_spare_bank(int bank);
+#endif
 
 // Bonds persist in two flash banks. Runs before sm_init(), so le_device_db_init
 // and SM's ER/IR key fetch both find the global TLV.
@@ -29,9 +33,11 @@ void smk_btstack_tlv_setup(const hal_flash_bank_t *bank_impl, void *bank_context
     // Blank the bank BTstack is not using, now, while no connection exists
     // (a runtime migration erase can be refused by CPU2 during one). BTstack
     // skips its own erase when the migration target is already blank.
+#ifndef SMK_BOND_NO_SPARE_ERASE
     if (smk_tlv_context.current_bank == 0 || smk_tlv_context.current_bank == 1) {
         smk_bond_erase_spare_bank(1 - smk_tlv_context.current_bank);
     }
+#endif
 }
 
 // Fallback when the flash backend is disabled or its region is invalid: bonding

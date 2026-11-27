@@ -275,6 +275,13 @@ if((PICO_BOARD STREQUAL "pico_w" OR PICO_BOARD STREQUAL "pico2_w") AND NOT SMK_I
         pico_cyw43_arch_none      # CYW43 driver (no lwIP/network)
         pico_btstack_base
         pico_btstack_ble
+        # BTstack's CYW43 HCI transport + pico-sdk's btstack_cyw43_init(),
+        # which cyw43_arch_init() calls (CYW43_ENABLE_BLUETOOTH=1 comes with
+        # this library). That init also installs the bond TLV over
+        # pico_btstack_flash_bank (see the bank-placement block below).
+        # Without it cyw43_arch_init() never called hci_init(), so BTstack
+        # had no transport at all on these two boards.
+        pico_btstack_cyw43
     )
 
     # Expose the generated smk_hid.h to BleHidPicoW.swift's
@@ -301,7 +308,18 @@ elseif(SMK_IS_KBD_RP2040)
         pico_async_context_poll   # plain polling async_context — nothing here is IRQ-driven
         hardware_uart              # CYW43439 HCI link (GPIO20/21, +CTS/RTS on 22/23)
         hardware_pio                # SK6812MINI-E chain driver
+        pico_btstack_flash_bank     # hal_flash_bank_t for the bond TLV (BleHidKbdUart.swift)
     )
+
+    # This board's own transport never goes through btstack_cyw43_init(), so
+    # it sets up the TLV itself: platform/smk_bond_tlv.c ->
+    # ports/common/smk_btstack_tlv.c. No Swift bank-erase helper exists here
+    # (pico-sdk's bank erases through flash_safe_execute at runtime).
+    target_sources(smk_rp2040 PRIVATE
+        platform/smk_bond_tlv.c
+        ../common/smk_btstack_tlv.c
+    )
+    target_compile_definitions(smk_rp2040 PRIVATE SMK_BOND_NO_SPARE_ERASE)
 
     # btstack_chipset_bcm.c isn't exposed as its own pico_btstack library
     # target, so it's added directly here as a source file. Same story for
@@ -342,6 +360,23 @@ elseif(SMK_IS_KBD_RP2040)
     )
 else()
     message(STATUS "Building for plain Pico — USB HID only, BLE stubs active")
+endif()
+
+# BLE bond persistence flash layout (all three BLE boards, which use
+# pico-sdk's pico_btstack_flash_bank). Two 4 KB banks, directly below the
+# keymap sector (the last 4 KB, KeymapStoreFlash.swift):
+#   bond bank 0 = flash size - 12 KB, bank 1 = flash size - 8 KB.
+# pico-sdk's default (size - 8 KB, or size - 12 KB only on RP2350 A2) would
+# overlap the keymap sector. platform/smk_bond_tlv.c _Static_asserts that the
+# banks end exactly where the keymap sector begins.
+if(SMK_IS_KBD_RP2040 OR PICO_BOARD STREQUAL "pico_w" OR PICO_BOARD STREQUAL "pico2_w")
+    target_compile_definitions(smk_rp2040 PRIVATE
+        PICO_FLASH_BANK_TOTAL_SIZE=8192
+        "PICO_FLASH_BANK_STORAGE_OFFSET=(PICO_FLASH_SIZE_BYTES-12288)"
+    )
+    if(NOT SMK_IS_KBD_RP2040)
+        target_sources(smk_rp2040 PRIVATE platform/smk_bond_tlv.c)
+    endif()
 endif()
 
 # ---------------------------------------------------------------------------

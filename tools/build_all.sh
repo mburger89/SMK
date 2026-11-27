@@ -156,6 +156,29 @@ for i in "${!TARGETS[@]}"; do
   else echo "PASS store $t no mpsl_timeslot_*/bond TLV symbols"; fi
 done
 
+# RP2040-family BLE bond persistence (design F2): the three BLE boards link le_device_db_tlv.c, which
+# dereferences its TLV unconditionally, so each must link a TLV setup (pico_w/pico2_w via pico-sdk's
+# btstack_cyw43_init, smk_kbd_rp2040 via platform/smk_bond_tlv.c) and the pico-sdk flash bank under it.
+# The bank placement itself (size - 12 KB / - 8 KB, directly below the keymap sector) is pinned by
+# _Static_asserts in ports/rp2040/platform/smk_bond_tlv.c. Plain pico/pico2 have no BLE: none of it may link.
+for i in "${!TARGETS[@]}"; do
+  t=${TARGETS[$i]}
+  case $t in pico_w|pico2_w|smk_kbd_rp2040|pico|pico2) ;; *) continue ;; esac
+  [ "${FLASH[$i]}" = FAIL ] && continue
+  syms=$("$(tool_of "$t" nm)" "$(elf_of "$t")")
+  case $t in
+    pico|pico2)
+      if printf '%s\n' "$syms" | grep -q 'btstack_tlv_\|le_device_db_tlv\|pico_flash_bank'; then
+        echo "FAIL bonds $t links a BTstack TLV or flash-bank symbol (no BLE on this board)"; fail=1
+      else echo "PASS bonds $t no TLV/flash-bank symbols"; fi ;;
+    *)
+      for sym in btstack_tlv_set_instance le_device_db_tlv_configure btstack_tlv_flash_bank_init_instance pico_flash_bank_instance; do
+        if printf '%s\n' "$syms" | grep -q " T $sym\$"; then echo "PASS bonds $t $sym linked"
+        else echo "FAIL bonds $t $sym missing (bonds not persistent, or NULL TLV dereference)"; fail=1; fi
+      done ;;
+  esac
+done
+
 if SMK_HOST_TESTS_ONLY=1 swift test >build_gate/swift-test.log 2>&1; then echo "PASS swift test"; else echo "FAIL swift test (build_gate/swift-test.log)"; fail=1; fi
 
 # The idle-scan overlay build for --check-polls: IdleProbe.anyKeyPressed exists only there, so the

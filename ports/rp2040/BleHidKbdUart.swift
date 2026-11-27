@@ -145,6 +145,12 @@ func smk_uart_getc(_ uartInst: UnsafeMutableRawPointer?) -> UInt8
 @_extern(c, "bt_uart_instance")
 func bt_uart_instance() -> UnsafeMutableRawPointer?
 
+// platform/smk_bond_tlv.c: pico-sdk's flash bank under BTstack's TLV, then
+// btstack_tlv_set_instance + le_device_db_tlv_configure. Pico W gets the
+// same from pico-sdk's btstack_cyw43_init(); this board bypasses that.
+@_extern(c, "smk_rp2040_bond_tlv_setup")
+func smk_rp2040_bond_tlv_setup()
+
 @_extern(c, "smk_async_context_setup")
 func smk_async_context_setup() -> UnsafeMutableRawPointer?
 
@@ -392,6 +398,9 @@ func init_ble_hid() {
         hci_transport_h4_instance(UnsafeMutableRawPointer(ptr))
     }
     hci_init(transport, nil)
+    // LE bonds persist: the TLV must exist before sm_init() (inside
+    // smk_ble_hid_gatt_setup below), which reads SM's ER/IR keys from it.
+    smk_rp2040_bond_tlv_setup()
     cyw43439BtInit() // wires btstack_chipset_bcm; see its comment above
 
     // GATT/SM/advertising setup, ending in hci_power_control(HCI_POWER_ON)
