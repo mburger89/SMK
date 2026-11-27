@@ -1,7 +1,8 @@
 @testable import SMKCore
 
 /// Test-only NOR flash. Erase sets 0xFF; program must land on erased units
-/// (or write all-zero bytes, the bond-bank delete); anything else is
+/// (or, only when `allowsZeroRewrite` is set, write all-zero bytes: the
+/// bond-bank delete); anything else is
 /// recorded as a violation. Counts erases/programs per unit, records
 /// program order, and injects faults. A "reboot" is a new store over the
 /// same fake.
@@ -39,6 +40,9 @@ final class NorFlashFake: FlashBackend {
     var tearBytes: Int = 0
     var flipBitOnProgramOp: Int = -1
     var flipBitIndex: Int = 0
+    /// BTstack's alignment-4 TLV delete rewrites a programmed unit with zeros.
+    /// Off by default so the keymap tests still flag any rewrite.
+    var allowsZeroRewrite = false
 
     init(_ g: Geometry) {
         size = g.size; eraseUnit = g.eraseUnit; programUnit = g.programUnit
@@ -89,7 +93,7 @@ final class NorFlashFake: FlashBackend {
             for k in 0..<programUnit where data[u + k] != 0 { allZero = false }
             var erased = true
             for k in 0..<programUnit where bytes[offset + u + k] != 0xFF { erased = false }
-            if !erased && !allZero { violations.append("program onto non-erased unit at \(offset + u)") }
+            if !erased && !(allowsZeroRewrite && allZero) { violations.append("program onto non-erased unit at \(offset + u)") }
             u += programUnit
         }
         for i in 0..<n { bytes[offset + i] = data[i] }

@@ -74,11 +74,16 @@ final class FlashKeymapStore<Backend: FlashBackend>: KeymapStorage {
     }
 
     func erase() {
+        // An abandoned upload must not keep its 4 KB stage alive.
+        stage = nil
         guard enabled else { return }
         _ = eraseNonBlank(upTo: smkKeymapFrameLen)
     }
 
     func beginWrite(totalLength: UInt16) -> Int32 {
+        // A new BEGIN always ends the previous upload, even if it is refused,
+        // and frees its stage before the new one is allocated (lower peak heap).
+        stage = nil
         guard enabled, Int(totalLength) <= smkKeymapMaxLen else { return -1 }
         stageTotalLen = Int(totalLength)
         stage = [UInt8](repeating: 0xFF, count: smkKeymapFrameLen)

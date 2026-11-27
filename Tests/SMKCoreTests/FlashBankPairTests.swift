@@ -56,6 +56,7 @@ import Testing
 
     @Test func zeroWriteOverProgrammedUnitIsAllowed() {
         let fake = NorFlashFake(.init(programUnit: 4, eraseUnit: 4096, size: 8192))
+        fake.allowsZeroRewrite = true
         let pair = FlashBankPair(backend: fake)!
         pair.write(bank: 0, offset: 0, Self.bytes(4, 0x42).span)
         pair.write(bank: 0, offset: 0, Self.bytes(4, 0).span) // TLV delete

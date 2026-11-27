@@ -71,6 +71,28 @@ private func loaded(_ store: FlashKeymapStore<NorFlashFake>, capacity: Int = 500
     }
 
     @Test(arguments: NorFlashFake.geometries)
+    func failedBeginEndsThePreviousUpload(g: Geo) {
+        let store = FlashKeymapStore(backend: NorFlashFake(g))
+        let data = payload(50, seed: 3)
+        #expect(store.beginWrite(totalLength: UInt16(data.count)) == 0)
+        #expect(store.writeChunk(offset: 0, data.span) == 0)
+        #expect(store.beginWrite(totalLength: UInt16(smkKeymapMaxLen + 1)) == -1)
+        #expect(store.writeChunk(offset: 0, [1].span) == -1) // old stage gone
+        #expect(store.commit(crc32: smkCrc32(data.span)) == -1)
+    }
+
+    @Test(arguments: NorFlashFake.geometries)
+    func eraseReleasesAnAbandonedUpload(g: Geo) {
+        let store = FlashKeymapStore(backend: NorFlashFake(g))
+        let data = payload(50, seed: 4)
+        #expect(store.beginWrite(totalLength: UInt16(data.count)) == 0)
+        #expect(store.writeChunk(offset: 0, data.span) == 0)
+        store.erase()
+        #expect(store.writeChunk(offset: 0, [1].span) == -1)
+        #expect(store.commit(crc32: smkCrc32(data.span)) == -1)
+    }
+
+    @Test(arguments: NorFlashFake.geometries)
     func chunkAndBeginBounds(g: Geo) {
         let store = FlashKeymapStore(backend: NorFlashFake(g))
         #expect(store.beginWrite(totalLength: UInt16(smkKeymapMaxLen + 1)) == -1)
