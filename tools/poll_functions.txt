@@ -39,6 +39,7 @@ stm32wb:$e9smk_swift0A11SettleDelayyyF
 samd21:$e9smk_swift11uartPutChar33_C0237CF54CB90E34A3F222823F4AC252LLyys5UInt8VF
 samd21:$e9smk_swift13uartDebugInityyF
 samd21:smk_clock_init
+samd21:smk_samd21_nvm_wait_ready
 stm32f4:smk_clock_init
 stm32wb:smk_clock_init
 stm32wb:smk_enable_lse_and_rf_wakeup_clock

@@ -35,7 +35,8 @@ SEARCH_DIR(.)
 /* Memory Spaces Definitions */
 MEMORY
 {
-  rom      (rx)  : ORIGIN = 0x00000000 + 8K, LENGTH = 0x00040000 - 8K  /* 8K offset to preserve bootloader */
+  rom      (rx)  : ORIGIN = 0x00000000 + 8K, LENGTH = 0x00040000 - 8K - 4K  /* 8K offset to preserve bootloader; last 4K is the keymap store */
+  keymap_store (r) : ORIGIN = 0x00040000 - 4K, LENGTH = 4K  /* 16 rows of 256 B, see FlashBackend.swift */
   ram      (rwx) : ORIGIN = 0x20000000, LENGTH = 0x00008000
 }
 
@@ -43,6 +44,12 @@ MEMORY
 STACK_SIZE = DEFINED(__stack_size__) ? __stack_size__ : 0x2000;
 
 ENTRY(Reset_Handler)
+
+/* Runtime keymap store: nothing is ever linked here, only these addresses are
+   exported. The ASSERT at the end of the script keeps code and the .relocate
+   load image out of it. */
+__smk_keymap_store_start = ORIGIN(keymap_store);
+__smk_keymap_store_end = ORIGIN(keymap_store) + LENGTH(keymap_store);
 
 /* Section Definitions */
 SECTIONS
@@ -59,6 +66,10 @@ SECTIONS
            static link with no dynamic loader, so it is final at link time: keep it in
            flash instead of letting .data's *(.data*) copy it into RAM. Must precede .data. */
         *(.data.rel.ro .data.rel.ro.*)
+        /* Likewise the GOT (Swift's stack protector reaches __stack_chk_guard
+           through it): final at link time, so it lives in flash, not as an
+           orphan section. */
+        *(.got .got.plt)
         *(.ARM.extab* .gnu.linkonce.armextab.*)
 
         /* Support C constructors, and C destructors in both user code
@@ -147,4 +158,7 @@ SECTIONS
 
     . = ALIGN(4);
     _end = . ;
+
+    ASSERT(_etext + SIZEOF(.relocate) <= __smk_keymap_store_start,
+           "code and initialised data overlap the keymap store at the end of flash")
 }

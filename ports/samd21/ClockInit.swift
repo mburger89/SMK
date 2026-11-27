@@ -29,9 +29,22 @@
 // The GCLK and PM blocks below are also used by UsbHid.swift and
 // UartDebug.swift (this target compiles flat, so each block is defined once).
 
+// NVMCTRL. CTRLB is used here (flash wait states) and by FlashBackend.swift,
+// which owns the rest: CTRLA (16-bit command register), INTFLAG (8-bit),
+// STATUS (16-bit), ADDR (word address, byte address / 2) and LOCK (16-bit).
 @RegisterBlock
 struct SAMD21NVMCTRL {
+    @RegisterBlock(offset: 0x00) var ctrla: Register<MMIOHalf>
     @RegisterBlock(offset: 0x04) var ctrlb: Register<GPIOWord>
+    @RegisterBlock(offset: 0x14) var intflag: Register<NVM_INTFLAG>
+    @RegisterBlock(offset: 0x18) var status: Register<MMIOHalf>
+    @RegisterBlock(offset: 0x1C) var addr: Register<GPIOWord>
+    @RegisterBlock(offset: 0x20) var lock: Register<MMIOHalf>
+}
+
+@Register(bitWidth: 8)
+struct NVM_INTFLAG {
+    @ReadWrite(bits: 0..<1, as: Bool.self) var ready: READY
 }
 
 @RegisterBlock
@@ -80,7 +93,7 @@ struct SAMD21PM {
     @RegisterBlock(offset: 0x20) var apbcmask: Register<GPIOWord>
 }
 
-private let nvmctrl = SAMD21NVMCTRL(unsafeAddress: 0x4100_4000)
+let nvmctrl = SAMD21NVMCTRL(unsafeAddress: 0x4100_4000)
 let sysctrl = SAMD21SYSCTRL(unsafeAddress: 0x4000_0800)
 let gclk = SAMD21GCLK(unsafeAddress: 0x4000_0C00)
 let pm = SAMD21PM(unsafeAddress: 0x4000_0400)
