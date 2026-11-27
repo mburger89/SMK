@@ -13,7 +13,7 @@ LABEL="$(git rev-parse --short HEAD)"; BASELINE=""; CHECK_POLLS=0; SYMBASE=0; ES
 # Row the +2 % size check compares against: recorded after the flash/RAM cuts (2026-11-17) on the
 # SDK commits pinned in CLAUDE.md (Prerequisites → "Pinned SDK versions"):
 # the October 6.4-baseline row was measured on unrecorded SDK checkouts.
-AGAINST="6.4.2-storage"
+AGAINST="6.4.2-bonds"
 while [ $# -gt 0 ]; do
   case "$1" in
     --baseline) BASELINE="$2"; LABEL="$2"; shift 2 ;;
@@ -112,7 +112,10 @@ for i in "${!TARGETS[@]}"; do
   t=${TARGETS[$i]}
   [ -n "$(store_addr "$t")" ] || continue
   [ "${FLASH[$i]}" = FAIL ] && continue
-  if "$(tool_of "$t" nm)" "$(elf_of "$t")" | grep -q StubKeymapStorage; then
+  # nm output goes into a variable, not a pipe: under pipefail, grep -q exiting early SIGPIPEs nm and
+  # the pipeline reads as "no match" (a false FAIL for presence checks, a false PASS for absence checks).
+  syms=$("$(tool_of "$t" nm)" "$(elf_of "$t")")
+  if grep -q StubKeymapStorage <<<"$syms"; then
     echo "FAIL store $t StubKeymapStorage is still linked"; fail=1
   else echo "PASS store $t no StubKeymapStorage"; fi
   badgot=$("$(tool_of "$t" size)" -A "$(elf_of "$t")" | awk '$1 ~ /^\.got/ && $3 >= 536870912 {print $1}')
@@ -139,7 +142,8 @@ for i in "${!TARGETS[@]}"; do
   got=$("$(tool_of "$t" nm)" "$(elf_of "$t")" | awk '$NF=="__smk_bond_store_start" {print $1}')
   if [ "$got" = "$(bond_addr "$t")" ]; then echo "PASS store $t __smk_bond_store_start = 0x$got"
   else echo "FAIL store $t __smk_bond_store_start is '${got:-missing}', expected $(bond_addr "$t")"; fail=1; fi
-  if "$(tool_of "$t" nm)" "$(elf_of "$t")" | grep -q ' T btstack_tlv_flash_bank_init_instance$'; then echo "PASS store $t btstack_tlv_flash_bank_init_instance linked"
+  syms=$("$(tool_of "$t" nm)" "$(elf_of "$t")")
+  if grep -q ' T btstack_tlv_flash_bank_init_instance$' <<<"$syms"; then echo "PASS store $t btstack_tlv_flash_bank_init_instance linked"
   else echo "FAIL store $t btstack_tlv_flash_bank_init_instance missing (bonds not persistent)"; fail=1; fi
 done
 
@@ -151,7 +155,8 @@ for i in "${!TARGETS[@]}"; do
   [ "${TARGETS[$i]}" = feather_nrf52840 ] || continue
   [ "${FLASH[$i]}" = FAIL ] && continue
   t=feather_nrf52840
-  if "$(tool_of "$t" nm)" "$(elf_of "$t")" | grep -q 'mpsl_timeslot_\|btstack_tlv_flash_bank'; then
+  syms=$("$(tool_of "$t" nm)" "$(elf_of "$t")")
+  if grep -q 'mpsl_timeslot_\|btstack_tlv_flash_bank' <<<"$syms"; then
     echo "FAIL store $t links mpsl_timeslot_* or the BTstack bond TLV (feather must use the direct NVMC path only)"; fail=1
   else echo "PASS store $t no mpsl_timeslot_*/bond TLV symbols"; fi
 done
