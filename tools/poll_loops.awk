@@ -25,7 +25,9 @@ function is_plain(m) { return m ~ /^(b|j|c\.j)(\.n|\.w)?$/ }
 function is_call(m, o) {
   if (m ~ /^(bl|blx|call|c\.jal|c\.jalr)$/) return 1
   if (m == "jal" && o !~ /^(zero|x0)[ ,]/) return 1   # `jal ra,..` (or a bare `jal addr`); `jal zero,..` is a jump
-  if (m == "jalr" && o ~ /^ra[ ,]/) return 1
+  # objdump prints `jalr ra,off(rs)` as `jalr off(rs)` or `jalr rs` (rd = ra implied); only an explicit
+  # `jalr zero,..`/`jalr x0,..` (or the `jr` mnemonic) is a plain jump.
+  if (m == "jalr" && o !~ /^(zero|x0)[ ,]/) return 1
   return 0
 }
 # Any control transfer: branches, jumps, returns, and writes of pc.
