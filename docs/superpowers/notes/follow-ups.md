@@ -43,7 +43,7 @@ on `swift-6.4-adoption`), all build-only.
    sector on every RP2040-family board. Read the erratum and decide whether pico2/pico2_w must move the
    keymap (and with it the bond banks) one sector lower. Investigation first; small.
 
-7. [ ] **Stack-protector guard on the RP2040 family.** Item 3 covered the four hand-rolled ARM ports
+7. [x] **Stack-protector guard on the RP2040 family.** Done: main() seeds `__stack_chk_guard` from 64 ROSC RANDOMBIT samples (pico_rand cost too much flash) via `ports/rp2040/StackGuardSeed.swift` (it was newlib's constant 0xFF0A0000, not 0); gate `stackguard` covers all five. Original note: Item 3 covered the four hand-rolled ARM ports
    only. pico-sdk does not seed `__stack_chk_guard` either (no `stack_chk` anywhere in `~/pico-sdk/src`),
    so the five RP2040-family builds most likely still use newlib-nano's zero `.bss` word. Confirm with
    `nm`, then seed it in `ports/rp2040/platform/platform_glue.c` `main()` from the ROSC random bit

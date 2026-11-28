@@ -103,11 +103,11 @@ for i in "${!TARGETS[@]}"; do
 done
 
 # The stack-protector canary seed (ports/common/StackGuard.swift, ports/<port>/StackGuardSeed.swift) must
-# be linked on the five hand-rolled ARM builds: main() stores smk_stack_guard_seed() into
+# be linked on the five hand-rolled ARM builds and the five RP2040-family builds: main() stores smk_stack_guard_seed() into
 # __stack_chk_guard, which is otherwise a constant-0 .bss word.
 for i in "${!TARGETS[@]}"; do
   t=${TARGETS[$i]}
-  case $t in nrf52840dk|feather_nrf52840|stm32f4|stm32wb|samd21) ;; *) continue ;; esac
+  case $t in nrf52840dk|feather_nrf52840|stm32f4|stm32wb|samd21|pico|pico_w|pico2|pico2_w|smk_kbd_rp2040) ;; *) continue ;; esac
   [ "${FLASH[$i]}" = FAIL ] && continue
   ty=$("$(tool_of "$t" nm)" "$(elf_of "$t")" | awk '$NF=="smk_stack_guard_seed" {print $2}')
   if [ "$ty" = T ]; then echo "PASS stackguard $t smk_stack_guard_seed linked"

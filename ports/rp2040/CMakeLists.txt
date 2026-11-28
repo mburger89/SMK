@@ -128,6 +128,8 @@ set(SHARED_SWIFT_SRCS
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/LedPixelBuffer.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/GPIORegisters.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../common/ScanIdle.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../common/StackGuard.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/StackGuardSeed.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/GPIOInit.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/UsbHid.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/PlatformConfig.swift"
@@ -466,6 +468,10 @@ endforeach()
 # definitely sees them too, regardless of how CMake's native Swift-language
 # support maps COMPILE_DEFINITIONS for a mixed C/Swift target.
 set(_smk_swift_defs "-DSMK_TARGET_RP2040")
+if(SMK_IS_RP2350)
+    # StackGuardSeed.swift: the ROSC register block sits at a different address.
+    set(_smk_swift_defs "${_smk_swift_defs} -DSMK_IS_RP2350")
+endif()
 # Firmware self-timing (Sources/SMKCore/LatencyTrace.swift), compiled out unless
 # `cmake -DSMK_LATENCY_TRACE=ON`. The trace prints through kb_log (USB CDC here).
 option(SMK_LATENCY_TRACE "Compile in the scan latency trace" OFF)

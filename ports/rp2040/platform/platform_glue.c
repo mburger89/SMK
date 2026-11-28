@@ -8,10 +8,19 @@
 
 #include "pico/stdlib.h"
 
+#include <stdint.h>
+
 extern void app_main_swift(void); // shared entry point (Sources/smk/Main.swift)
+extern uint32_t smk_stack_guard_seed(void); // Swift: ports/rp2040/StackGuardSeed.swift
+// newlib-nano's canary word (.bss). Its __stack_chk_init constructor runs from
+// .init_array and sets it to the constant 0xFF0A0000; replaced below.
+extern uintptr_t __stack_chk_guard;
 
 // --- Entry point -----------------------------------------------------------
 int main(void) {
+    // Seed the stack-protector canary first: main is plain C (no protected
+    // frame live across the store), and nothing from Swift has run yet.
+    __stack_chk_guard = (uintptr_t)smk_stack_guard_seed();
     stdio_init_all();
     app_main_swift(); // never returns (infinite scan loop)
     return 0;
