@@ -1,9 +1,14 @@
 # Disassembly checks run by tools/build_all.sh --check-polls. One entry per line:
 #
-#   target:function          `function` must contain a BACKWARD conditional
-#                            branch (branch target < branch address, inside the
-#                            function): a register poll / delay loop survived.
-#                            Use for every swift-mmio poll loop.
+#   target:function[#N]      `function` must contain at least N (default 1)
+#                            distinct real loops, counted by tools/poll_loops.awk:
+#                            a backward conditional branch, or a backward plain
+#                            `b`/`j` whose target walks forward to a conditional
+#                            branch (a jump to a shared return block is no loop).
+#                            Use for every swift-mmio poll loop. Set #N to the
+#                            number of loops the function really has when it has
+#                            several, so deleting one of them fails the entry.
+#                            Self-test of the counter: tools/poll_check_fixtures/run.sh.
 #   target:function>callee   `function` must contain a call or tail call to
 #                            `callee` (matched by address, so mangled `$e...`
 #                            names work on ARM too). Use where the thing that
@@ -43,13 +48,13 @@ nrf52840dk:smk_nrf_nvmc_wait_ready
 nrf52840dk:smk_nrf_flash_sync_wait
 nrf52840dk:smk_nrf_flash_sync_wait>mpsl_low_priority_process
 samd21:$e9smk_swift11uartPutChar33_C0237CF54CB90E34A3F222823F4AC252LLyys5UInt8VF
-samd21:$e9smk_swift13uartDebugInityyF
-samd21:smk_clock_init
+samd21:$e9smk_swift13uartDebugInityyF#2
+samd21:smk_clock_init#6
 samd21:smk_samd21_nvm_wait_ready
-stm32f4:smk_clock_init
+stm32f4:smk_clock_init#3
 stm32f4:smk_stm32f4_flash_wait_idle
-stm32wb:smk_clock_init
-stm32wb:smk_enable_lse_and_rf_wakeup_clock
+stm32wb:smk_clock_init#4
+stm32wb:smk_enable_lse_and_rf_wakeup_clock#2
 stm32wb:smk_stm32wb_flash_wait_idle
 stm32wb:smk_stm32wb_flash_wait_not_suspended
 stm32wb:smk_stm32wb_hsem_lock
@@ -70,15 +75,15 @@ stm32wb:smk_scan_idle
 esp32c6:smk_scan_idle>xTaskDelayUntil
 # smk_now_us's consistent-read retry loop (ports/common/SysTickClock.swift; the
 # SysTick ports only -- RP2040 and ESP32-C6 read their SDK timer once).
-feather_nrf52840:smk_now_us
-nrf52840dk:smk_now_us
+feather_nrf52840:smk_now_us#2
+nrf52840dk:smk_now_us#2
 samd21:smk_now_us
-stm32f4:smk_now_us
-stm32wb:smk_now_us
+stm32f4:smk_now_us#2
+stm32wb:smk_now_us#2
 # IdleProbe.anyKeyPressed must call smkSettleDelay. It only exists in the idle-scan overlay build
 # (tools/sdkconfig.battery_idle), which --check-polls builds into build_gate/esp32c6_idle.
 esp32c6_idle:$e9smk_swift9IdleProbeV13anyKeyPressed16leaveColumnsHighS2b_tF>$e9smk_swift0A11SettleDelayyyF
 # smk_stack_guard_seed's bounded RNG waits (nRF52840 VALRDY, STM32WB DRDY), ports/<port>/StackGuardSeed.swift.
-feather_nrf52840:smk_stack_guard_seed
-nrf52840dk:smk_stack_guard_seed
+feather_nrf52840:smk_stack_guard_seed#2
+nrf52840dk:smk_stack_guard_seed#2
 stm32wb:smk_stack_guard_seed

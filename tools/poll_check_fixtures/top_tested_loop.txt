@@ -1,0 +1,11 @@
+# need: 1
+# expect: PASS
+# hand-written Thumb: top-tested loop. The exit test (beq.n) is a forward branch and the back edge is a
+# plain b.n, so only the walk from the loop head (first transfer = conditional) recognises it.
+ 1000:	push	{r4, lr}
+ 1002:	ldr	r2, [r0, #0]
+ 1004:	lsls	r2, r2, #31
+ 1006:	beq.n	100c <poll+0xc>
+ 1008:	adds	r1, #1
+ 100a:	b.n	1002 <poll+0x2>
+ 100c:	pop	{r4, pc}

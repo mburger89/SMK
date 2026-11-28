@@ -1,0 +1,71 @@
+# need: 2
+# expect: PASS
+# real nrf52840dk smk_stack_guard_seed: RNG VALRDY wait + 4-byte outer loop
+    2354:	push	{r3, r4, r5, r6, r7, lr}
+    2356:	ldr	r0, [pc, #144]	@ (23e8 <smk_stack_guard_seed+0x94>)
+    2358:	ldr	r1, [pc, #144]	@ (23ec <smk_stack_guard_seed+0x98>)
+    235a:	movs	r2, #1
+    235c:	ldr	r5, [pc, #144]	@ (23f0 <smk_stack_guard_seed+0x9c>)
+    235e:	movs	r4, #0
+    2360:	movs	r3, #0
+    2362:	movs	r6, #0
+    2364:	str	r2, [r0, #0]
+    2366:	str	r2, [r1, #0]
+    2368:	mov	ip, r0
+    236a:	movs	r2, #0
+    236c:	movs	r7, #0
+    236e:	str.w	r4, [r1, #256]	@ 0x100
+    2372:	ldr.w	r0, [r1, #256]	@ 0x100
+    2376:	cbnz	r0, 2380 <smk_stack_guard_seed+0x2c>
+    2378:	adds	r0, r7, #1
+    237a:	cmp	r7, r5
+    237c:	mov	r7, r0
+    237e:	bcc.n	2372 <smk_stack_guard_seed+0x1e>
+    2380:	ldr.w	r0, [r1, #256]	@ 0x100
+    2384:	cbz	r0, 2394 <smk_stack_guard_seed+0x40>
+    2386:	ldr.w	r7, [ip, #4]
+    238a:	adds	r3, #1
+    238c:	bvs.n	23e4 <smk_stack_guard_seed+0x90>
+    238e:	uxtb	r0, r7
+    2390:	orr.w	r2, r0, r2, lsl #8
+    2394:	adds	r6, #1
+    2396:	cmp	r6, #4
+    2398:	bne.n	236c <smk_stack_guard_seed+0x18>
+    239a:	movs	r0, #1
+    239c:	str	r0, [r1, #4]
+    239e:	movs	r0, #0
+    23a0:	str.w	r0, [r1, #256]	@ 0x100
+    23a4:	str.w	r0, [ip]
+    23a8:	ldr	r0, [pc, #72]	@ (23f4 <smk_stack_guard_seed+0xa0>)
+    23aa:	cmp	r3, #1
+    23ac:	blt.n	23c0 <smk_stack_guard_seed+0x6c>
+    23ae:	ldr	r1, [pc, #72]	@ (23f8 <smk_stack_guard_seed+0xa4>)
+    23b0:	eors	r0, r2
+    23b2:	muls	r0, r1
+    23b4:	ldr	r1, [pc, #68]	@ (23fc <smk_stack_guard_seed+0xa8>)
+    23b6:	eor.w	r0, r0, r0, lsr #15
+    23ba:	muls	r0, r1
+    23bc:	eor.w	r0, r0, r0, lsr #13
+    23c0:	ldr	r1, [pc, #60]	@ (2400 <smk_stack_guard_seed+0xac>)
+    23c2:	movs	r2, #2
+    23c4:	bl	2314 <smk_now_ms+0x30>
+    23c8:	ldr	r1, [pc, #56]	@ (2404 <smk_stack_guard_seed+0xb0>)
+    23ca:	movs	r2, #16
+    23cc:	add	r1, pc
+    23ce:	ldr	r1, [r1, #0]
+    23d0:	bl	2314 <smk_now_ms+0x30>
+    23d4:	bics.w	r0, r0, #255	@ 0xff
+    23d8:	itt	eq
+    23da:	movweq	r0, #23040	@ 0x5a00
+    23de:	movteq	r0, #23130	@ 0x5a5a
+    23e2:	pop	{r3, r4, r5, r6, r7, pc}
+    23e4:	udf	#254	@ 0xfe
+    23e6:	nop
+    23e8:	.word	0x4000d504
+    23ec:	.word	0x4000d000
+    23f0:	.word	0x0003d090
+    23f4:	.word	0x811c9dc5
+    23f8:	.word	0x9e3779b1
+    23fc:	.word	0x85ebca6b
+    2400:	.word	0x10000060
+    2404:	.word	0x0001f15c

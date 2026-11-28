@@ -232,9 +232,10 @@ fi
 
 if [ $CHECK_POLLS = 1 ]; then
   # Entry forms (see tools/poll_functions.txt):
-  #   target:function          function must contain a BACKWARD conditional
-  #                            branch (target address < branch address, still
-  #                            inside the function) — i.e. a loop survived.
+  #   target:function[#N]      function must contain at least N (default 1)
+  #                            distinct real loops, counted by tools/poll_loops.awk
+  #                            (back edges that close a loop, not a jump to a
+  #                            shared return block).
   #   target:function>callee   function must contain a call or tail call
   #                            (bl/blx/b/jal/j/jalr/jr/call/tail) whose target
   #                            address is callee's address.
@@ -256,7 +257,8 @@ if [ $CHECK_POLLS = 1 ]; then
     [ "$t" = esp32c6_idle ] && [ $IDLE_BUILT = 0 ] && continue
     # A subset run (--only) has no ELF for the other targets' entries: skip them.
     if [ "$t" != esp32c6_idle ] && [[ " ${TARGETS[*]} " != *" $t "* ]]; then continue; fi
-    fn=${entry%%>*}; callee=""
+    fn=${entry%%>*}; callee=""; need=1
+    case "$fn" in *'#'*) need=${fn##*#}; fn=${fn%#*} ;; esac
     case "$entry" in *'>'*) callee=${entry#*>} ;; esac
     body=""; range=$(sym_range "$t" "$fn")
     if [ -n "$range" ]; then
@@ -286,23 +288,9 @@ if [ $CHECK_POLLS = 1 ]; then
         why="callee $callee not found"
       fi
     else
-      why="no backward branch: loop deleted?"
-      hits=$(awk -v lo="$start" -v hi="$stop" '
-        function hex(s,   i, c, v) { v = 0; s = tolower(s); sub(/^0x/, "", s)
-          for (i = 1; i <= length(s); i++) { c = index("0123456789abcdef", substr(s, i, 1))
-            if (c == 0) return -1; v = v * 16 + c - 1 }
-          return v }
-        /^ *[0-9a-f]+:/ {
-          # A conditional branch, or a plain `b` (a top-tested loop whose exit tests are
-          # forward branches ends in an unconditional back edge; a forward-only `if` has none).
-          if ($2 !~ /^(c?b(ne|eq|cc|cs|hs|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le|nz|z)(z|u|zu)?|b)(\.n|\.w)?$/) next
-          a = $1; sub(/:$/, "", a); a = hex(a)
-          line = $0; sub(/<.*/, "", line); sub(/[ \t]+$/, "", line)
-          n = split(line, tok, /[ \t,]+/); tg = hex(tok[n])
-          if (tg >= lo && tg < a) c++
-        }
-        END { print c + 0 }' <<<"$body")
-      [ "$hits" -gt 0 ] && ok=1
+      hits=$(awk -f tools/poll_loops.awk <<<"$body")
+      why="$hits of $need required loops survive: loop deleted?"
+      [ "$hits" -ge "$need" ] && ok=1
     fi
     if [ $ok = 1 ]; then echo "PASS poll $t:$entry"
     else echo "FAIL poll $t:$entry ($why)"; fail=1; fi

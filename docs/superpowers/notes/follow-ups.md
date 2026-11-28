@@ -66,11 +66,12 @@ on `swift-6.4-adoption`), all build-only.
 - SysTick clock (F4): `smk_now_ms/us` are monotonic only for main-context readers. A reader in an ISR of
   higher priority than SysTick could see the new `smkLastCyc` with the old `ms` and step back. No ISR
   calls them today; keep it that way or make the ISR publish both atomically.
-- `--check-polls`: since F4 a plain backward `b` counts as loop evidence, which a backward jump to a shared
-  merge/return block could also satisfy. And `smk_now_us` (Cortex-M4) and the nRF `smk_stack_guard_seed`
-  can pass on a neighbouring loop (the fallback path, the 4-byte outer loop) even if the guarded poll
-  vanished. Both guarded loops use volatile swift-mmio reads, so the risk is low. Tightening: accept a
-  plain `b` only when its target block ends in a conditional branch.
+- `--check-polls`: a plain backward `b` now counts only when walking forward from its target hits a
+  conditional branch first, and multi-loop functions carry `#N` (see CLAUDE.md). What remains: the
+  counter is a linear-sweep heuristic over objdump text (an `it` block's conditional `b` or a loop
+  entered through a computed jump is not modelled), and `#N` pins "N loops exist", not "this exact loop
+  is the poll", so a refactor that legitimately adds or removes an unrelated loop in such a function
+  needs its `#N` updated by hand.
 - stm32wb stack guard: now checks `PWR_CR4.C2BOOT` and skips the RNG word if CPU2 was already released; FIXED, build-only.
 
 ## Hardware checks still pending

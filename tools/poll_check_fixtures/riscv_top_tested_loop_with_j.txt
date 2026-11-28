@@ -1,0 +1,10 @@
+# need: 1
+# expect: PASS
+# hand-written RISC-V: top-tested loop with a forward exit test and a backward j, a call (jal ra) in the body.
+42000200:	lw	a5,0(a0)
+42000202:	beqz	a5,42000212 <poll+0x12>
+42000204:	jal	ra,42000300 <helper>
+42000208:	addi	a1,a1,-1
+4200020a:	j	42000200 <poll>
+4200020e:	nop
+42000212:	ret
