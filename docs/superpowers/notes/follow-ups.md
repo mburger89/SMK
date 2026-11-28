@@ -43,11 +43,10 @@ on `swift-6.4-adoption`), all build-only.
    sector on every RP2040-family board. Read the erratum and decide whether pico2/pico2_w must move the
    keymap (and with it the bond banks) one sector lower. Investigation first; small.
 
-7. [x] **Stack-protector guard on the RP2040 family.** Done: main() seeds `__stack_chk_guard` from 64 ROSC RANDOMBIT samples (pico_rand cost too much flash) via `ports/rp2040/StackGuardSeed.swift` (it was newlib's constant 0xFF0A0000, not 0); gate `stackguard` covers all five. Original note: Item 3 covered the four hand-rolled ARM ports
-   only. pico-sdk does not seed `__stack_chk_guard` either (no `stack_chk` anywhere in `~/pico-sdk/src`),
-   so the five RP2040-family builds most likely still use newlib-nano's zero `.bss` word. Confirm with
-   `nm`, then seed it in `ports/rp2040/platform/platform_glue.c` `main()` from the ROSC random bit
-   (RP2040) / TRNG (RP2350), the same way. Small.
+7. [x] **Stack-protector guard on the RP2040 family.** `main()` now seeds `__stack_chk_guard` from 64
+   ROSC RANDOMBIT samples (`ports/rp2040/StackGuardSeed.swift`; `pico_rand` cost 1.4-1.8 KB and failed the
+   +2 % gate on pico/pico2). Before, newlib's `__stack_chk_init` constructor set the constant 0xFF0A0000.
+   The gate `stackguard` check covers all five boards.
 
 ## Known gaps, documented, no fix planned yet
 
@@ -72,6 +71,9 @@ on `swift-6.4-adoption`), all build-only.
   entered through a computed jump is not modelled), and `#N` pins "N loops exist", not "this exact loop
   is the poll", so a refactor that legitimately adds or removes an unrelated loop in such a function
   needs its `#N` updated by hand.
+- RP2040-family stack guard: ROSC RANDOMBIT is a weak entropy source (correlated samples, as pico-sdk's own
+  `pico_rand` notes), so the canary is hard to guess, not cryptographically random. RP2350 has a real
+  TRNG (pico2, pico2_w) that could replace it there if that matters.
 - stm32wb stack guard: now checks `PWR_CR4.C2BOOT` and skips the RNG word if CPU2 was already released; FIXED, build-only.
 
 ## Hardware checks still pending
