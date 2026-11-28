@@ -12,12 +12,16 @@
 // smk_clock_init() has already started and waited for. Nothing here touches
 // CCIPR, HSI48 or CRS, so USB's clock is undisturbed.
 //
-// CPU2 sharing: the RNG is shared with CPU2 through hardware semaphore 0, but
-// CPU2 is still held in reset here (PWR_CR4.C2BOOT is only set by
-// HwIpcc.swift once BLE init starts, long after main() has stored the canary),
-// so CPU1 owns the peripheral alone and takes no semaphore. The RNG is
-// disabled and its clock gated off again before returning, leaving it as
-// found for CPU2's own later use.
+// CPU2 sharing: the RNG is shared with CPU2 through hardware semaphore 0, and
+// this code takes no semaphore, which is only sound while CPU2 is held in
+// reset. That is now checked, not assumed: PWR_CR4.C2BOOT (bit 15,
+// stm32wb55xx.h PWR_CR4_C2BOOT) is read first, and if it is already set (for
+// example because a bootloader released CPU2 before jumping to this image,
+// since HwIpcc.swift only sets it once BLE init starts, long after main() has
+// stored the canary) the RNG word is skipped entirely, RNG clock and all, and
+// the canary is the UID + SRAM mix alone. When C2BOOT is clear CPU1 owns the
+// peripheral alone. The RNG is disabled and its clock gated off again before
+// returning, leaving it as found for CPU2's own later use.
 //
 // Failure handling: the wait is bounded; on timeout or a clock/seed error
 // flag the word is simply skipped and the UID + SRAM mix still yields a
@@ -62,17 +66,21 @@ private let rngWaitLimit = 200_000
 func smk_stack_guard_seed() -> UInt32 {
     var h: UInt32 = 0x811C_9DC5
 
-    rcc.ahb3enr.modify { $0.rngen = true }
-    _ = rcc.ahb3enr.read() // clock-enable read-back before touching the RNG
-    rng.cr.modify { $0.rngen = true }
-    var spins = 0
-    while !rng.sr.read().drdy && spins < rngWaitLimit { spins += 1 }
-    let sr = rng.sr.read()
-    if sr.drdy && !sr.cecs && !sr.secs && !sr.ceis && !sr.seis {
-        h = smkStackGuardMix(h, rng.dr.read().value)
+    // CPU2 already released: it may own the RNG (semaphore 0), so do not
+    // touch it at all.
+    if !pwr.cr4.read().c2boot {
+        rcc.ahb3enr.modify { $0.rngen = true }
+        _ = rcc.ahb3enr.read() // clock-enable read-back before touching the RNG
+        rng.cr.modify { $0.rngen = true }
+        var spins = 0
+        while !rng.sr.read().drdy && spins < rngWaitLimit { spins += 1 }
+        let sr = rng.sr.read()
+        if sr.drdy && !sr.cecs && !sr.secs && !sr.ceis && !sr.seis {
+            h = smkStackGuardMix(h, rng.dr.read().value)
+        }
+        rng.cr.modify { $0.rngen = false }
+        rcc.ahb3enr.modify { $0.rngen = false }
     }
-    rng.cr.modify { $0.rngen = false }
-    rcc.ahb3enr.modify { $0.rngen = false }
 
     h = smkStackGuardMixWords(h, address: 0x1FFF_7590, count: 3)
     let noise = UInt(bitPattern: withUnsafePointer(to: &smkSramNoiseStart) { UnsafeRawPointer($0) })
