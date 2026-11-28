@@ -55,8 +55,11 @@ on `swift-6.4-adoption`), all build-only.
   while connected; `hal_flash_bank` erase returns void, so BTstack cannot tell and those bonds revert.
 - stm32wb: a keymap COMMIT/ERASE while a BLE connection is up will probably time out (CPU2 needs
   >= 25 ms of RF idle). Workaround documented: disconnect BLE before uploading.
-- stm32wb: `SHCI_C2_SetFlashActivityControl` / `SHCI_C2_FLASH_EraseActivity` wait without a timeout in
-  ST's `shci_cmd_resp_wait`; a CPU2 that never answers hangs the caller.
+- stm32wb: SHCI command waits are now bounded to 2 s (strong `shci_cmd_resp_wait`, `ble_hid_wb.c`) with a
+  CPU2-unresponsive latch; FIXED, build-only. Residual: a timeout inside a flash run's `end()` (EraseActivity
+  OFF) leaves CPU2's erase-activity state unknown, the next run is refused until reboot; and a CPU2 answering
+  after 2 s is never reconciled (the latch is permanent until reset). A BLE_Init failure leaves BTstack parked
+  in INITIALIZING (no retry, no error surfaced to the user).
 - nrf52840dk: a bond bank torn mid-erase (power loss) can read 0xFF while under-erased, and BTstack's
   TLV has no checksum; not protected (the keymap store is, via `eraseEvenIfBlank`).
 
@@ -68,8 +71,7 @@ on `swift-6.4-adoption`), all build-only.
   can pass on a neighbouring loop (the fallback path, the 4-byte outer loop) even if the guarded poll
   vanished. Both guarded loops use volatile swift-mmio reads, so the risk is low. Tightening: accept a
   plain `b` only when its target block ends in a conditional branch.
-- stm32wb stack guard: the RNG read takes no hardware semaphore because CPU2 is still in reset at that
-  point. A bootloader that releases CPU2 (C2BOOT) before jumping to the app would break that assumption.
+- stm32wb stack guard: now checks `PWR_CR4.C2BOOT` and skips the RNG word if CPU2 was already released; FIXED, build-only.
 
 ## Hardware checks still pending
 

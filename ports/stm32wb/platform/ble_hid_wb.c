@@ -269,6 +269,21 @@ int smk_wb_cpu2_ready(void) {
     return cpu2_state == CPU2_STATE_READY;
 }
 
+// Latched by shci_cmd_resp_wait() the first time CPU2 fails to answer a
+// system command within SMK_SHCI_RESP_TIMEOUT_MS, and never cleared. Written
+// from main context only; volatile because FlashBackend.swift reads it
+// through a function call that the compiler could otherwise fold.
+static volatile int cpu2_unresponsive;
+static volatile int ble_init_failed; // main context only
+
+// 1 once any SHCI command has timed out. Only a command sent after CPU2 was
+// released from reset can ever time out, so a set latch also means "CPU2 was
+// started". FlashBackend.swift refuses every further flash run when this is
+// set (see the "Command-response wait" note below for why).
+int smk_wb_cpu2_unresponsive(void) {
+    return cpu2_unresponsive;
+}
+
 // Sends SHCI_OPCODE_C2_BLE_INIT, i.e. "start the BLE stack on CPU2 with this
 // configuration". shci.h:1192 declares
 //   SHCI_CmdStatus_t SHCI_C2_BLE_Init(SHCI_C2_Ble_Init_Cmd_Packet_t *pCmdPacket);
@@ -285,7 +300,7 @@ int smk_wb_cpu2_ready(void) {
 // zero-filling, but spelling them out silences -Wmissing-field-initializers
 // and, more usefully, makes a future CubeWB that grows the struct again fail
 // loudly here instead of silently.
-static void ble_init_and_start(void) {
+static SHCI_CmdStatus_t ble_init_and_start(void) {
     SHCI_C2_Ble_Init_Cmd_Packet_t ble_init_cmd_packet = {
         { { 0, 0, 0 } },                    /* Header — unused, filled in by shci.c */
         {
@@ -324,7 +339,7 @@ static void ble_init_and_start(void) {
         }
     };
 
-    (void)SHCI_C2_BLE_Init(&ble_init_cmd_packet);
+    return SHCI_C2_BLE_Init(&ble_init_cmd_packet);
 }
 
 // ===========================================================================
@@ -454,8 +469,21 @@ static void transport_process(btstack_data_source_t *ds, btstack_data_source_cal
 
     if (cpu2_state == CPU2_STATE_W2_INIT_BLE) {
         cpu2_state = CPU2_STATE_READY;
-        ble_init_and_start();
-        transport_notify_ready();
+        if (ble_init_and_start() == SHCI_Success) {
+            transport_notify_ready();
+        } else {
+            // BLE_Init timed out (smk_wb_cpu2_unresponsive() is then set) or
+            // CPU2 rejected it. Either way no HCI controller exists, so
+            // HCI_EVENT_TRANSPORT_READY is never delivered: BTstack stays
+            // parked in HCI_STATE_INITIALIZING (it waits for that event with
+            // no timer of its own, so it neither retries nor sends HCI
+            // commands), BLE never advertises, and everything else keeps
+            // running: the scan loop, USB HID and the keymap store (the
+            // latter only if CPU2 still answered; see FlashBackend.swift).
+            // cpu2_state stays READY on a rejection, because CPU2 is alive
+            // and the flash-sharing protocol must keep running against it.
+            ble_init_failed = 1;
+        }
     }
 
     transport_deliver_hci_packets();
@@ -561,7 +589,7 @@ static void transport_register_packet_handler(void (*handler)(uint8_t packet_typ
 // two go together: hci.c treats a non-NULL can_send_packet_now as "async
 // transport, wait for the sent event before reusing the buffer".
 static int transport_can_send_packet_now(uint8_t packet_type) {
-    if (cpu2_state != CPU2_STATE_READY) return 0;
+    if (cpu2_state != CPU2_STATE_READY || ble_init_failed) return 0;
     switch (packet_type) {
         case HCI_COMMAND_DATA_PACKET: return 1;
         case HCI_ACL_DATA_PACKET:     return hci_acl_can_send_now;
@@ -623,20 +651,107 @@ static const hci_transport_t transport = {
 // ===========================================================================
 // Command-response wait
 // ===========================================================================
-// shci_tl.c's shci_send() blocks in shci_cmd_resp_wait() until CPU2 answers,
-// and both shci_cmd_resp_wait()/shci_cmd_resp_release() are __WEAK
-// (shci_tl.c:236-252) so an application can replace the default spin with an
-// RTOS primitive. BTstack's WB55 port replaces both with empty no-ops,
-// relying on FreeRTOS scheduling; that is NOT safe here (an empty wait means
-// shci_send() memcpy's the response buffer before CPU2 has written it), so
-// this file deliberately does NOT override them. ST's default polling
-// implementation is the correct one for a bare-metal build: it spins on a
-// volatile flag that the IPCC TX interrupt path sets
+// shci_tl.c's shci_send() sets its own CmdRspStatusFlag to WAIT, kicks the
+// IPCC, then blocks in shci_cmd_resp_wait(); the IPCC TX interrupt path
 // (HW_IPCC_Tx_Handler -> HW_IPCC_SYS_CmdEvtNot -> tl_mbox.c's
-// TL_SYS_CmdEvtReceived -> shci_tl.c's TlCmdEvtReceived ->
-// shci_cmd_resp_release), and interrupts are enabled throughout, so it
-// terminates. The only caller is SHCI_C2_BLE_Init() from
-// transport_process(), i.e. main context, never an ISR.
+// TL_SYS_CmdEvtReceived -> shci_tl.c's TlCmdEvtReceived) calls
+// shci_cmd_resp_release() when CPU2 has answered. Both are __WEAK in
+// shci_tl.c (236-252) and ST's defaults spin on CmdRspStatusFlag with no
+// bound at all, so a CPU2 that never answers hangs CPU1 for good: USB HID
+// included, since the callers are SHCI_C2_BLE_Init (boot) and
+// SHCI_C2_SetFlashActivityControl / SHCI_C2_FLASH_EraseActivity (keymap
+// COMMIT, FlashBackend.swift).
+//
+// This file therefore defines both (strong, so they win over the weak ones;
+// only one definition of each is linked):
+//
+//  * Not BTstack's WB55 port's approach: that port replaces both with empty
+//    no-ops and relies on FreeRTOS. Here an empty wait would let shci_send()
+//    memcpy the response buffer before CPU2 has written it, and every
+//    SHCI_C2_* caller would read a stale echo of its own command as the
+//    status. The wait must really wait.
+//  * shci_cmd_resp_release() sets our own volatile flag (it runs in the IPCC
+//    ISR). shci_cmd_resp_wait() ignores ST's 33 s timeout argument and spins
+//    on that flag for at most SMK_SHCI_RESP_TIMEOUT_MS on the SysTick clock
+//    (smk_now_ms), which only advances because every caller runs in main
+//    context with interrupts enabled (checked: FlashBackend.swift's PRIMASK
+//    sections wrap single flash units only, never an SHCI call; BLE_Init
+//    runs from the BTstack run loop). The IPCC interrupt that delivers the
+//    response needs the same.
+//  * Race freedom: the flag is only ever set by release and only ever cleared
+//    by wait, after wait has consumed it. It starts at 0 (static), and
+//    commands are strictly serial (shci_send is not re-entered), so a
+//    response that arrives before wait starts is simply already in the flag,
+//    and the clear after consumption leaves it 0 for the next command. There
+//    is no clear at the start of wait, which is where the lost-wakeup race
+//    would be. After a timeout the flag is left alone: a late response may
+//    set it, but the latch below guarantees no further command is ever sent,
+//    so nothing consumes it.
+//  * On timeout the latch cpu2_unresponsive is set (smk_wb_cpu2_unresponsive)
+//    and a failure command-complete is written into SystemCmdBuffer, because
+//    shci_send() goes on to memcpy the "response" out of it. After a timeout
+//    NO further SHCI command may be sent: a late answer from CPU2 to the
+//    timed-out command would otherwise be taken for the answer to the next
+//    one, and shci_send would also be writing a new command into a buffer
+//    CPU2 may still be using. FlashBackend.swift enforces that.
+//
+// The only callers are SHCI_C2_BLE_Init() from transport_process() and the
+// two flash-activity commands from FlashBackend.swift, all main context.
+//
+// Why this is C: both functions are strong overrides of C symbols, they share
+// a file-static volatile flag with an ISR-called function, and the failure
+// response is written through the vendored TL_* packed structs
+// (tl.h:74-131), which Swift cannot mirror without hand-copying ST layouts.
+
+#define SMK_SHCI_RESP_TIMEOUT_MS 2000u
+
+// The closest vendored shci.h status value to "no answer": CPU2 never returns
+// it for a system command (it is the FUS "command not supported" code), and
+// any nonzero value reads as failure to the SHCI_C2_* callers (SHCI_Success
+// is 0). It is only ever synthesised here.
+#define SMK_SHCI_STATUS_TIMEOUT SHCI_FUS_CMD_NOT_SUPPORTED
+
+static volatile uint32_t shci_resp_flag; // 1 = response released, not yet consumed
+
+void shci_cmd_resp_release(uint32_t flag) {
+    (void)flag;
+    shci_resp_flag = 1;
+}
+
+// Writes what CPU2's command complete would look like into the system
+// command buffer, as shci_send() reads it back: TL_EvtSerial_t at offset 0
+// (shci_tl.c: memcpy(&p_rsp->evtserial, pCmdBuffer, evt.plen + TL_EVT_HDR_SIZE)),
+// whose evt.payload is a TL_CcEvt_t {numcmd, cmdcode, payload[0] = status}.
+// plen = numcmd(1) + cmdcode(2) + status(1) = 4, so the copy is
+// TL_EVT_HDR_SIZE + 4 = 7 bytes: inside the callers' 16-byte
+// TL_BLEEVT_CC_BUFFER_SIZE buffers after their 8-byte list header (8 left),
+// and inside SystemCmdBuffer.
+_Static_assert(TL_EVT_HDR_SIZE + 4 <= TL_BLEEVT_CC_PACKET_SIZE,
+               "synthesised command complete must fit the callers' response buffers");
+
+static void shci_synthesise_failure_response(void) {
+    TL_EvtSerial_t *evt = (TL_EvtSerial_t *)&SystemCmdBuffer;
+    TL_CcEvt_t *cc = (TL_CcEvt_t *)evt->evt.payload;
+    evt->type = TL_BLEEVT_PKT_TYPE;
+    evt->evt.evtcode = TL_BLEEVT_CC_OPCODE;
+    evt->evt.plen = 4;
+    cc->numcmd = 1;
+    cc->cmdcode = 0;
+    cc->payload[0] = SMK_SHCI_STATUS_TIMEOUT;
+}
+
+void shci_cmd_resp_wait(uint32_t timeout) {
+    (void)timeout; // ST's 33 s default; see SMK_SHCI_RESP_TIMEOUT_MS
+    uint32_t start = smk_now_ms();
+    while (!shci_resp_flag) {
+        if ((uint32_t)(smk_now_ms() - start) >= SMK_SHCI_RESP_TIMEOUT_MS) {
+            cpu2_unresponsive = 1;
+            shci_synthesise_failure_response();
+            return;
+        }
+    }
+    shci_resp_flag = 0;
+}
 
 // shci_tl.c:127/142/230 call this to say "an SHCI event is queued, please
 // call shci_user_evt_proc() soon". Signature from shci_tl.h:108:
