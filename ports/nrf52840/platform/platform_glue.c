@@ -212,9 +212,15 @@ static void smk_relocate_vector_table(void) {
 
 // --- Entry point -----------------------------------------------------------
 int main(void) {
-    // First thing in main (no interrupts are enabled yet, MPSL not started): seed the stack-protector canary. The Swift entropy reader is an ordinary
-    // call that has returned before the store, so no protected frame is live
-    // across the write; this main() is plain C (no -fstack-protector).
+#if SMK_BOARD_FEATHER_NRF52840
+    // The app's vector table first, so even a fault inside the seed below
+    // dispatches to this image's handlers, not the bootloader's.
+    smk_relocate_vector_table();
+#endif
+    // Before any interrupt source or MPSL is started: seed the stack-protector
+    // canary. The Swift entropy reader is an ordinary call that has returned
+    // before the store, so no protected frame is live across the write; this
+    // main() is plain C (no -fstack-protector).
     __stack_chk_guard = (uintptr_t)smk_stack_guard_seed();
 #if SMK_BOARD_FEATHER_NRF52840
     // VTOR must be fixed before anything can safely take an interrupt.
@@ -222,8 +228,8 @@ int main(void) {
     // pass is USB HID only (see Sources/smk/Main.swift's
     // SMK_BOARD_FEATHER_NRF52840 branch, which also skips init_ble_hid()),
     // and MPSL claiming RTC0/TIMER0/RADIO interrupts was the most likely
-    // immediate trigger of the stale-VTOR crash before this fix.
-    smk_relocate_vector_table();
+    // immediate trigger of the stale-VTOR crash before this fix. (VTOR is
+    // relocated at the very top of main().)
     smk_systick_start(); // after VTOR relocation: the SysTick vector must be the app's
     smk_led_init(SMK_LED_RED);
     smk_led_init(SMK_LED_GREEN);
