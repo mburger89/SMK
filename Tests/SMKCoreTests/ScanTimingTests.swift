@@ -22,8 +22,13 @@ import Testing
 }
 
 @Test func bleConnParametersAreConsistent() {
-    // supervision timeout (10 ms units) > 2 * (1 + latency) * max interval (1.25 ms units)
-    #expect(Int(smkBleSupervisionTimeout) * 10 > 2 * (1 + Int(smkBleConnLatency)) * Int(smkBleConnItvlMax) * 125 / 100)
+    // supervision timeout (10 ms units) > 2 * (1 + latency) * max interval (1.25 ms units).
+    // Split into typed steps: as one expression inside #expect, the CI runner's Swift
+    // gave up type-checking it ("unable to type-check this expression in reasonable time").
+    let supervisionMs: Int = Int(smkBleSupervisionTimeout) * 10
+    let eventsBeforeTimeout: Int = 2 * (1 + Int(smkBleConnLatency))
+    let requiredMs: Int = eventsBeforeTimeout * Int(smkBleConnItvlMax) * 125 / 100
+    #expect(supervisionMs > requiredMs)
     #expect(smkBleConnItvlMin <= smkBleConnItvlMax)
 }
 
