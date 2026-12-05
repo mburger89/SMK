@@ -87,3 +87,6 @@ esp32c6_idle:$e9smk_swift9IdleProbeV13anyKeyPressed16leaveColumnsHighS2b_tF>$e9s
 feather_nrf52840:smk_stack_guard_seed#2
 nrf52840dk:smk_stack_guard_seed#2
 stm32wb:smk_stack_guard_seed
+# RP2350 TRNG busy wait (smkTrngMix, ports/rp2040/StackGuardSeed.swift).
+pico2:$e10smk_rp20400A7TrngMixys6UInt32VADF
+pico2_w:$e10smk_rp20400A7TrngMixys6UInt32VADF

@@ -39,6 +39,7 @@ extern void smk_usb_power_init(void);
 extern void mpsl_glue_poll(void); // pumps MPSL's low-priority work queue (Task 5)
 extern void sdc_transport_poll(void); // drains SDC HCI events/data into BTstack (Task 7, platform/ble_hid_sdc.c)
 extern void btstack_run_loop_embedded_execute_once(void); // pumps BTstack's timers/callbacks (Task 7 fix round, Critical #2)
+extern void smk_bond_maintain(void); // idle-time spare bond-bank erase (ports/common/BtstackFlashBank.swift)
 
 // --- Boot-stage LED probe (feather_nrf52840 bring-up only) -----------------
 // This board has no logging channel at all (kb_log is a no-op, no RTT, no
@@ -150,6 +151,7 @@ void smk_platform_poll(void) {
     mpsl_glue_poll();
     sdc_transport_poll();
     btstack_run_loop_embedded_execute_once();
+    smk_bond_maintain();
 #endif
 }
 

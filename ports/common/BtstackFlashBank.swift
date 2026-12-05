@@ -9,6 +9,8 @@
 //   PlatformFlashBackend.bondRegion() -> PlatformFlashBackend
 //       the two-bank bond region, built from `__smk_bond_store_start/end`;
 //       a disabled backend (size 0) makes bonds fall back to btstack_tlv_none.
+//   PlatformFlashBackend.bondJournalRegion() -> PlatformFlashBackend?
+//       an optional one-page erase journal (nrf52840dk only); nil = none.
 // The bank math and its bounds/alignment checks are the shared, host-tested
 // `FlashBankPair` (Sources/SMKCore/FlashKeymapStore.swift).
 
@@ -66,6 +68,9 @@ func smk_btstack_tlv_setup(_ bankImpl: UnsafeRawPointer, _ bankContext: UnsafeMu
 @_extern(c, "smk_btstack_tlv_setup_none")
 func smk_btstack_tlv_setup_none()
 
+@_extern(c, "smk_btstack_tlv_current_bank")
+func smk_btstack_tlv_current_bank() -> Int32
+
 /// Keeps `scrub()`'s digest observable (an exported function reads it), so the
 /// compiler cannot drop the region reads, which have no other side effect.
 nonisolated(unsafe) private var bondScrubDigest: UInt8 = 0
@@ -79,14 +84,39 @@ func smk_bond_scrub_digest() -> UInt8 { bondScrubDigest }
 /// blank and skips the runtime erase.
 @c
 func smk_bond_erase_spare_bank(_ bank: Int32) {
-    bondPair?.eraseIfNotBlank(bank: Int(bank))
+    // Journal recovery needs BTstack's chosen bank (the spare's other half),
+    // so it runs here, after TLV init, before the spare is erased.
+    if bank == 0 || bank == 1 { bondPair?.recoverInterruptedErase(currentBank: 1 - Int(bank)) }
+    if bondPair?.eraseIfNotBlank(bank: Int(bank)) == true, bank == 0 || bank == 1 {
+        spareMaintainer.noteCleaned(current: 1 - Int(bank))
+    }
+}
+
+nonisolated(unsafe) private var spareMaintainer = SpareBankMaintainer()
+
+/// Idle-time spare erase, called once per `smk_platform_poll()`. After a
+/// migration the old bank is the dirty spare; BTstack's next migration skips
+/// its own erase only if the target reads blank, and a runtime erase during a
+/// connection may be refused (stm32wb: CPU2) or leave it half done (nRF). So
+/// blank the spare from the main loop, outside any BTstack callback, only
+/// while no BLE link exists. One-off stall per migration: about 25 ms on
+/// stm32wb, about 0.25 s of MPSL timeslots on the dk. A failure retries after 10 s.
+@c
+func smk_bond_maintain() {
+    guard let pair = bondPair else { return }
+    let current = Int(smk_btstack_tlv_current_bank())
+    let now = smk_now_ms()
+    guard let spare = spareMaintainer.nextErase(currentBank: current, connected: smkBleLinkUp(), nowMs: now) else { return }
+    let ok = pair.eraseIfNotBlank(bank: spare)
+    spareMaintainer.finished(currentBank: current, ok: ok, nowMs: smk_now_ms())
 }
 
 /// Installs the global BTstack TLV. Call after `btstack_run_loop_init` and
 /// before `hci_init`/`sm_init`.
 @c
 func smk_bond_storage_init() {
-    bondPair = FlashBankPair(backend: PlatformFlashBackend.bondRegion())
+    bondPair = FlashBankPair(backend: PlatformFlashBackend.bondRegion(),
+                             journal: PlatformFlashBackend.bondJournalRegion())
     if let pair = bondPair {
         // Read the whole region once BEFORE BTstack picks a bank: a backend
         // that repairs ECC-torn pages on read (stm32wb) must do so now, since

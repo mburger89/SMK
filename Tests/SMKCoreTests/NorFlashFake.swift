@@ -46,6 +46,11 @@ final class NorFlashFake: FlashBackend {
     var allowsZeroRewrite = false
     /// Models a backend whose blank-reading cells may be under-erased (nRF).
     var eraseEvenIfBlank = false
+    /// A torn erase leaves the whole range reading 0xFF but under-erased
+    /// (nRF partial erase); programming onto such a unit is a violation until
+    /// a later erase completes it.
+    var interruptedEraseReadsBlank = false
+    private(set) var underErased: Set<Int> = []
 
     init(_ g: Geometry) {
         size = g.size; eraseUnit = g.eraseUnit; programUnit = g.programUnit
@@ -72,9 +77,15 @@ final class NorFlashFake: FlashBackend {
             return false
         }
         if op >= failFromOp && op != tearOp { return false }
+        if op == tearOp && interruptedEraseReadsBlank {
+            for i in 0..<length { bytes[offset + i] = 0xFF }
+            for u in offset / eraseUnit ..< (offset + length) / eraseUnit { underErased.insert(u) }
+            return false
+        }
         let n = op == tearOp ? min(tearBytes, length) : length
         for i in 0..<n { bytes[offset + i] = 0xFF }
         if op == tearOp { return false }
+        for u in offset / eraseUnit ..< (offset + length) / eraseUnit { underErased.remove(u) }
         for u in offset / eraseUnit ..< (offset + length) / eraseUnit { unitErases[u] += 1 }
         return true
     }
@@ -89,6 +100,7 @@ final class NorFlashFake: FlashBackend {
         }
         if op >= failFromOp && op != tearOp { return false }
         let n = op == tearOp ? min(tearBytes, data.count) : data.count
+        if underErased.contains(offset / eraseUnit) { violations.append("program onto under-erased unit at \(offset)") }
         // NOR rule, per program unit.
         var u = 0
         while u < data.count {

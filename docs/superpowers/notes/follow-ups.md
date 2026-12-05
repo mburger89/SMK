@@ -50,8 +50,9 @@ on `swift-6.4-adoption`), all build-only.
 
 ## Known gaps, documented, no fix planned yet
 
-- stm32wb: a second bond-bank migration within one boot erases at runtime, which CPU2 may refuse
-  while connected; `hal_flash_bank` erase returns void, so BTstack cannot tell and those bonds revert.
+- stm32wb: a second bond-bank migration within one boot used to erase at runtime (CPU2 may refuse it while
+  connected); FIXED, build-only: `smk_bond_maintain` blanks the spare from the main loop while disconnected.
+  Residual: a second migration inside the same connection still erases at runtime.
 - stm32wb: a keymap COMMIT/ERASE while a BLE connection is up will probably time out (CPU2 needs
   >= 25 ms of RF idle). Workaround documented: disconnect BLE before uploading.
 - stm32wb: SHCI command waits are now bounded to 2 s (strong `shci_cmd_resp_wait`, `ble_hid_wb.c`) with a
@@ -59,8 +60,9 @@ on `swift-6.4-adoption`), all build-only.
   OFF) leaves CPU2's erase-activity state unknown, the next run is refused until reboot; and a CPU2 answering
   after 2 s is never reconciled (the latch is permanent until reset). A BLE_Init failure leaves BTstack parked
   in INITIALIZING (no retry, no error surfaced to the user).
-- nrf52840dk: a bond bank torn mid-erase (power loss) can read 0xFF while under-erased, and BTstack's
-  TLV has no checksum; not protected (the keymap store is, via `eraseEvenIfBlank`).
+- nrf52840dk: a bond bank torn mid-erase (power loss) could read 0xFF while under-erased; FIXED, build-only:
+  every bank erase is journaled (page `0xFC000`) and an unfinished one is redone at boot. Residual: a power
+  loss during the journal-page erase, about once per 512 bank erases.
 
 - SysTick clock (F4): `smk_now_ms/us` are monotonic only for main-context readers. A reader in an ISR of
   higher priority than SysTick could see the new `smkLastCyc` with the old `ms` and step back. No ISR
@@ -71,9 +73,10 @@ on `swift-6.4-adoption`), all build-only.
   entered through a computed jump is not modelled), and `#N` pins "N loops exist", not "this exact loop
   is the poll", so a refactor that legitimately adds or removes an unrelated loop in such a function
   needs its `#N` updated by hand.
-- RP2040-family stack guard: ROSC RANDOMBIT is a weak entropy source (correlated samples, as pico-sdk's own
-  `pico_rand` notes), so the canary is hard to guess, not cryptographically random. RP2350 has a real
-  TRNG (pico2, pico2_w) that could replace it there if that matters.
+- RP2040-family stack guard: pico2 and pico2_w now mix 6 raw RP2350 TRNG words into the canary (ROSC samples
+  stay in as the fallback if the TRNG wait times out). Only the RP2040 boards (pico, pico_w, smk_kbd_rp2040)
+  still rely on ROSC RANDOMBIT, a weak source (correlated samples, as pico-sdk's own `pico_rand` notes), so
+  there the canary is hard to guess, not cryptographically random. Hardware-unverified on RP2350.
 - stm32wb stack guard: now checks `PWR_CR4.C2BOOT` and skips the RNG word if CPU2 was already released; FIXED, build-only.
 
 ## Hardware checks still pending

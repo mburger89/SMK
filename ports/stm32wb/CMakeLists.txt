@@ -203,6 +203,8 @@ add_custom_command(
             -enable-experimental-feature Extern
             -parse-as-library
             -DSMK_TARGET_STM32WB
+            # No bond erase journal here (ECC double words, see FlashBankPair): keeps its code out of the image.
+            -DSMK_NO_BOND_JOURNAL
             ${SMK_LATENCY_TRACE_DEF}
             ${SMK_OPTION_DEFS}
             -DSMK_BOARD_STM32WB_NUCLEO
