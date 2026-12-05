@@ -118,6 +118,7 @@ done
 # per target that has one: (i) the no-op StubKeymapStorage is gone, (ii) no .got section in RAM (a GOT
 # placed at _edata, past what Reset_Handler copies, left Swift's stack-guard pointer uninitialised;
 # it must be merged into flash), (iii) the linker reserves the store at its documented address.
+journal_addr() { case $1 in nrf52840dk) echo 000fc000 ;; esac; }
 bond_addr() { case $1 in nrf52840dk) echo 000fd000 ;; stm32wb) echo 0806d000 ;; esac; }
 store_addr() { case $1 in samd21) echo 0003f000 ;; stm32f4) echo 08004000 ;; stm32wb) echo 0806f000 ;; nrf52840dk) echo 000ff000 ;; feather_nrf52840) echo 000f3000 ;; esac; }
 for i in "${!TARGETS[@]}"; do
@@ -157,6 +158,13 @@ for i in "${!TARGETS[@]}"; do
   syms=$("$(tool_of "$t" nm)" "$(elf_of "$t")")
   if grep -q ' T btstack_tlv_flash_bank_init_instance$' <<<"$syms"; then echo "PASS store $t btstack_tlv_flash_bank_init_instance linked"
   else echo "FAIL store $t btstack_tlv_flash_bank_init_instance missing (bonds not persistent)"; fail=1; fi
+  if grep -q ' T smk_bond_maintain$' <<<"$syms"; then echo "PASS store $t smk_bond_maintain linked"
+  else echo "FAIL store $t smk_bond_maintain missing (spare bank never cleaned while idle)"; fail=1; fi
+  if [ -n "$(journal_addr "$t")" ]; then
+    got=$(awk '$NF=="__smk_bond_journal_start" {print $1}' <<<"$syms")
+    if [ "$got" = "$(journal_addr "$t")" ]; then echo "PASS store $t __smk_bond_journal_start = 0x$got"
+    else echo "FAIL store $t __smk_bond_journal_start is '${got:-missing}', expected $(journal_addr "$t")"; fail=1; fi
+  fi
 done
 
 # feather_nrf52840 has no BLE and never starts MPSL: no mpsl_timeslot_* code and no BTstack bond TLV may
@@ -168,7 +176,7 @@ for i in "${!TARGETS[@]}"; do
   [ "${FLASH[$i]}" = FAIL ] && continue
   t=feather_nrf52840
   syms=$("$(tool_of "$t" nm)" "$(elf_of "$t")")
-  if grep -q 'mpsl_timeslot_\|btstack_tlv_flash_bank' <<<"$syms"; then
+  if grep -q 'mpsl_timeslot_\|btstack_tlv_flash_bank\|smk_bond_maintain\|__smk_bond_journal' <<<"$syms"; then
     echo "FAIL store $t links mpsl_timeslot_* or the BTstack bond TLV (feather must use the direct NVMC path only)"; fail=1
   else echo "PASS store $t no mpsl_timeslot_*/bond TLV symbols"; fi
 done

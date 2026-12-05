@@ -16,6 +16,15 @@
 #include "ble/le_device_db_tlv.h"
 
 static btstack_tlv_flash_bank_t smk_tlv_context;
+static int smk_tlv_is_flash; // 0 while the none-TLV (or nothing) is installed
+
+// BTstack's active bank (0/1), or -1 without flash-backed bond storage.
+// Read by smk_bond_maintain (ports/common/BtstackFlashBank.swift).
+int smk_btstack_tlv_current_bank(void) {
+    if (!smk_tlv_is_flash) return -1;
+    int b = (int)smk_tlv_context.current_bank;
+    return (b == 0 || b == 1) ? b : -1;
+}
 
 #ifndef SMK_BOND_NO_SPARE_ERASE
 // ports/common/BtstackFlashBank.swift. Not defined on the RP2040 family,
@@ -28,6 +37,7 @@ extern void smk_bond_erase_spare_bank(int bank);
 // and SM's ER/IR key fetch both find the global TLV.
 void smk_btstack_tlv_setup(const hal_flash_bank_t *bank_impl, void *bank_context) {
     const btstack_tlv_t *tlv = btstack_tlv_flash_bank_init_instance(&smk_tlv_context, bank_impl, bank_context);
+    smk_tlv_is_flash = 1;
     btstack_tlv_set_instance(tlv, &smk_tlv_context);
     le_device_db_tlv_configure(tlv, &smk_tlv_context);
     // Blank the bank BTstack is not using, now, while no connection exists

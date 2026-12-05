@@ -32,6 +32,7 @@ extern void kb_usb_task(void);    // pumps TinyUSB (Task 5, ports/stm32wb/UsbHid
 // ports/nrf52840/platform/platform_glue.c's sdc_transport_poll() +
 // btstack_run_loop_embedded_execute_once() pair.
 extern void smk_ble_poll(void);
+extern void smk_bond_maintain(void); // idle-time spare bond-bank erase (ports/common/BtstackFlashBank.swift)
 #endif
 
 // --- Logging -----------------------------------------------------------
@@ -49,6 +50,7 @@ void smk_platform_poll(void) {
     kb_usb_task();
 #ifdef SMK_HAS_REAL_BLE_HID_WB
     smk_ble_poll();
+    smk_bond_maintain();
 #endif
 }
 

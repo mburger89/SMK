@@ -34,6 +34,8 @@ import Synchronization
 #if !SMK_BOARD_FEATHER_NRF52840
 @_extern(c, "__smk_bond_store_start") nonisolated(unsafe) var smkBondStoreStartSymbol: UInt8
 @_extern(c, "__smk_bond_store_end") nonisolated(unsafe) var smkBondStoreEndSymbol: UInt8
+@_extern(c, "__smk_bond_journal_start") nonisolated(unsafe) var smkBondJournalStartSymbol: UInt8
+@_extern(c, "__smk_bond_journal_end") nonisolated(unsafe) var smkBondJournalEndSymbol: UInt8
 #endif
 
 // NVMC @ 0x4001E000. READY bit 0 (1 = ready).
@@ -65,6 +67,7 @@ private let keymapWindowEnd: Int = 0x000F_4000
 private let keymapWindowStart: Int = 0x000F_F000
 private let keymapWindowEnd: Int = 0x0010_0000
 private let bondWindowStart: Int = 0x000F_D000
+private let bondJournalWindowStart: Int = 0x000F_C000
 private let bondWindowEnd: Int = 0x000F_F000
 #endif
 
@@ -181,6 +184,14 @@ extension NrfFlashBackend {
             start: Int(bitPattern: withUnsafePointer(to: &smkBondStoreStartSymbol) { UnsafeRawPointer($0) }),
             end: Int(bitPattern: withUnsafePointer(to: &smkBondStoreEndSymbol) { UnsafeRawPointer($0) }),
             windowStart: bondWindowStart, windowEnd: bondWindowEnd)
+    }
+
+    /// The one-page bond-bank erase journal (`__smk_bond_journal_*`, 0xFC000).
+    static func bondJournalRegion() -> NrfFlashBackend? {
+        NrfFlashBackend(
+            start: Int(bitPattern: withUnsafePointer(to: &smkBondJournalStartSymbol) { UnsafeRawPointer($0) }),
+            end: Int(bitPattern: withUnsafePointer(to: &smkBondJournalEndSymbol) { UnsafeRawPointer($0) }),
+            windowStart: bondJournalWindowStart, windowEnd: bondWindowStart)
     }
 }
 #endif

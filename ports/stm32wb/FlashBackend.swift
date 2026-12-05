@@ -321,6 +321,10 @@ struct STM32WBFlashBackend: FlashBackend {
             end: Int(bitPattern: withUnsafePointer(to: &smkBondStoreEndSymbol) { UnsafeRawPointer($0) }))
     }
 
+    /// No erase journal on stm32wb: double words are write-once under ECC and
+    /// the scrub already repairs torn writes.
+    static func bondJournalRegion() -> STM32WBFlashBackend? { nil }
+
     /// Plain reads of the memory-mapped region. A torn double word raises the
     /// ECC NMI above; the handler records the address, and a hit inside this
     /// region erases that page and reads again (blank), so the store sees "no

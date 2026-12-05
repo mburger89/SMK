@@ -181,6 +181,14 @@ private var smEventCallbackRegistration = BtstackPacketCallbackRegistration()
 private let battery: UInt8 = 100
 private var conHandle: UInt16 = hciConHandleInvalid
 private var protocolMode: UInt8 = 1
+// True from the LE connection-complete event to the disconnection event.
+// Wider than `conHandle`, which is only valid once the host enables the input
+// report: pairing, where a bond migration erases a bank, happens before that.
+private var linkUp = false
+
+/// Whether a BLE link exists (used by ports/common/BtstackFlashBank.swift to
+/// keep flash erases out of connections).
+func smkBleLinkUp() -> Bool { linkUp || conHandle != hciConHandleInvalid }
 // Reports waiting for a connection event. BTstack delivers at most one
 // input report per CAN_SEND_NOW, and at a 7.5-15 ms connection interval two
 // reports inside one interval used to collapse into the later one, so a short
@@ -237,6 +245,7 @@ private func packetHandler(_ packetType: UInt8, _ channel: UInt16, _ packet: Uns
     let eventType = hciEventPacketGetType(packet)
     if eventType == 0x05 { // HCI_EVENT_DISCONNECTION_COMPLETE (btstack_defines.h) — verified 0x05u
         conHandle = hciConHandleInvalid
+        linkUp = false
         reportQueue.removeAll()
     } else if eventType == 0xE7 { // HCI_EVENT_META_GAP (btstack_defines.h) — verified 0xE7u
         // GAP_SUBEVENT_LE_CONNECTION_COMPLETE (0x08): status at 3, handle LE16 at 4
@@ -245,6 +254,7 @@ private func packetHandler(_ packetType: UInt8, _ channel: UInt16, _ packet: Uns
         // ESP32-C6's CONFIG_SMK_BLE_FAST_CONN_PARAMS), ask for a short interval
         // with peripheral latency; the host may still refuse or pick its own
         // (iOS). The "BLE conn" log below reports what was granted either way.
+        if packet[2] == 0x08 && packet[3] == 0 { linkUp = true }
         #if SMK_BLE_FAST_CONN_PARAMS
         if packet[2] == 0x08 && packet[3] == 0 {
             _ = gap_request_connection_parameter_update(
