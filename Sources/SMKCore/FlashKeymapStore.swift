@@ -221,17 +221,31 @@ struct FlashBankPair<Backend: FlashBackend> {
         #endif
     }
 
-    /// Boot-time recovery: if the last journaled erase started but never
-    /// finished, erases that bank again (a bank whose erase never completed
-    /// received no BTstack data, so this loses nothing). Run before BTstack
-    /// picks a bank. True if an erase was redone.
+    /// Boot-time recovery of a bank erase a power loss (or a failed "done"
+    /// write) left unfinished. Must run AFTER BTstack's TLV init, with
+    /// BTstack's chosen `currentBank`: if the erase succeeded but "done" could
+    /// not be written, BTstack went on to migrate into that bank, so it holds
+    /// the live bonds, and re-erasing it at boot would destroy them.
+    /// - pending bank == `currentBank`: BTstack picked it, so its erase had
+    ///   completed and a valid header followed. Do not erase; close the record
+    ///   with a fresh started+done slot (not by re-programming the failed unit).
+    /// - pending bank is the other one (or `currentBank` is not 0/1): erase it
+    ///   again (journaled).
+    /// Accepted residual: on a first boot with no valid bank, a torn erase of
+    /// bank 0 can become current (needs a power loss during BTstack's own
+    /// bank-0 init erase of a non-blank page).
+    /// True if the journal had a pending record.
     @discardableResult
-    func recoverInterruptedErase() -> Bool {
+    func recoverInterruptedErase(currentBank: Int) -> Bool {
         #if SMK_NO_BOND_JOURNAL
         return false
         #else
         guard let journal, let bank = journal.pendingBank() else { return false }
-        _ = journaledErase(bank: bank)
+        if bank == currentBank {
+            if let slot = journal.begin(bank: bank) { _ = journal.finish(slot: slot) }
+        } else {
+            _ = journaledErase(bank: bank)
+        }
         return true
         #endif
     }

@@ -84,6 +84,9 @@ func smk_bond_scrub_digest() -> UInt8 { bondScrubDigest }
 /// blank and skips the runtime erase.
 @c
 func smk_bond_erase_spare_bank(_ bank: Int32) {
+    // Journal recovery needs BTstack's chosen bank (the spare's other half),
+    // so it runs here, after TLV init, before the spare is erased.
+    if bank == 0 || bank == 1 { bondPair?.recoverInterruptedErase(currentBank: 1 - Int(bank)) }
     if bondPair?.eraseIfNotBlank(bank: Int(bank)) == true, bank == 0 || bank == 1 {
         spareMaintainer.noteCleaned(current: 1 - Int(bank))
     }
@@ -119,9 +122,6 @@ func smk_bond_storage_init() {
         // that repairs ECC-torn pages on read (stm32wb) must do so now, since
         // erasing the page of an already chosen bank would leave it headerless.
         bondScrubDigest = pair.scrub()
-        // Redo a bank erase a power loss interrupted (nRF journal), before
-        // BTstack reads the banks.
-        pair.recoverInterruptedErase()
         withUnsafePointer(to: &smkFlashBankVtable) { smk_btstack_tlv_setup(UnsafeRawPointer($0), nil) }
     } else {
         smk_btstack_tlv_setup_none()

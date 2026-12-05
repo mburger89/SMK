@@ -57,9 +57,14 @@ skips the erase whenever the target bank already reads blank. Both gaps come fro
   boot and idle spare erases) becomes: write "started", erase the bank, and on success write
   "done", before returning to the caller. BTstack therefore writes nothing to that bank before
   "done" is on flash.
-- Recovery, in `smk_bond_storage_init` after the scrub and before BTstack's TLV init: if the
-  last used slot is "started" without "done", re-erase that bank (journaled, in a new slot).
-  This is safe because a bank whose erase never completed received no BTstack data.
+- Recovery runs AFTER BTstack's TLV init, from `smk_bond_erase_spare_bank` (right after init, with
+  `currentBank = 1 - spare`), not before it. Reason: if the erase succeeded but the "done" write failed
+  (an MPSL timeslot deadline), BTstack migrated into that bank, so it holds the live bonds; recovering
+  before init would erase them. If the pending bank is BTstack's current bank, do not erase: close the
+  record with a fresh started+done slot. If it is the other bank (or current is not 0/1), re-erase it
+  (journaled); that bank received no BTstack data. Accepted residual: on a first boot with no valid bank,
+  a torn erase of bank 0 can become current (needs a power loss during BTstack's own bank-0 init erase of
+  a non-blank page).
 - When the journal is full, erase the journal page (unjournaled) and start at slot 0. Records
   that fail their magic are ignored. Accepted residual: a power loss during that journal-page
   erase, about once per 512 bank erases.

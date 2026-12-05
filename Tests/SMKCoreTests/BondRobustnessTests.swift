@@ -97,7 +97,7 @@ import Testing
         _ = journal.begin(bank: 1)
         #expect(journal.nextSlot() == nil)
         #expect(journal.pendingBank() == 1)
-        #expect(FlashBankPair(backend: b2, journal: j2)!.recoverInterruptedErase())
+        #expect(FlashBankPair(backend: b2, journal: j2)!.recoverInterruptedErase(currentBank: 0))
         #expect(journal.nextSlot() == 1) // wrapped, then recorded the redo
     }
 
@@ -110,12 +110,12 @@ import Testing
         #expect(b.underErased.contains(0))
         b.clearFaults()
         let rebooted = FlashBankPair(backend: b, journal: j)!
-        #expect(rebooted.recoverInterruptedErase())
+        #expect(rebooted.recoverInterruptedErase(currentBank: 1))
         #expect(b.underErased.isEmpty)
         rebooted.write(bank: 0, offset: 0, [9, 9, 9, 9].span)
         #expect(b.violations.isEmpty)
         // Recovery is done: a second boot has nothing to redo.
-        #expect(!FlashBankPair(backend: b, journal: j)!.recoverInterruptedErase())
+        #expect(!FlashBankPair(backend: b, journal: j)!.recoverInterruptedErase(currentBank: 1))
     }
 
     @Test func withoutAJournalAnInterruptedEraseIsTheOldGap() {
@@ -128,7 +128,25 @@ import Testing
         b.clearFaults()
         pair.write(bank: 0, offset: 0, [9, 9, 9, 9].span)
         #expect(!b.violations.isEmpty) // programmed into an under-erased bank
-        #expect(!pair.recoverInterruptedErase())
+        #expect(!pair.recoverInterruptedErase(currentBank: 1))
+    }
+
+    @Test func doneWriteFailureThenMigrationKeepsTheLiveBank() {
+        let (b, j) = Self.make()
+        let pair = FlashBankPair(backend: b, journal: j)!
+        Self.dirty(pair, bank: 1)
+        j.tearAt(j.opCount + 1, bytes: 0) // "started" ok, erase ok, "done" fails
+        pair.erase(bank: 1)
+        j.clearFaults()
+        #expect(BondEraseJournal(backend: j)!.pendingBank() == 1)
+        // BTstack migrates into bank 1: bonds and a header land there.
+        pair.write(bank: 1, offset: 0, [0xAA, 0xBB, 0xCC, 0xDD].span)
+        let rebooted = FlashBankPair(backend: b, journal: j)!
+        #expect(rebooted.recoverInterruptedErase(currentBank: 1))
+        #expect(b.bytes[4096..<4100] == [0xAA, 0xBB, 0xCC, 0xDD]) // intact
+        #expect(BondEraseJournal(backend: j)!.pendingBank() == nil)
+        #expect(!FlashBankPair(backend: b, journal: j)!.recoverInterruptedErase(currentBank: 1))
+        #expect(b.violations.isEmpty && j.violations.isEmpty)
     }
 
     /// Power loss at every step of a journaled erase: the "started" program,
@@ -150,7 +168,7 @@ import Testing
             pair.erase(bank: 1)
             b.clearFaults(); j.clearFaults()
             let rebooted = FlashBankPair(backend: b, journal: j)!
-            rebooted.recoverInterruptedErase()
+            rebooted.recoverInterruptedErase(currentBank: 0)
             // Whatever happened, nothing may be left under-erased, and a
             // program into either bank must be legal. Where the erase began
             // and its record exists, the bank is blank.
