@@ -71,9 +71,10 @@ on `swift-6.4-adoption`), all build-only.
   entered through a computed jump is not modelled), and `#N` pins "N loops exist", not "this exact loop
   is the poll", so a refactor that legitimately adds or removes an unrelated loop in such a function
   needs its `#N` updated by hand.
-- RP2040-family stack guard: ROSC RANDOMBIT is a weak entropy source (correlated samples, as pico-sdk's own
-  `pico_rand` notes), so the canary is hard to guess, not cryptographically random. RP2350 has a real
-  TRNG (pico2, pico2_w) that could replace it there if that matters.
+- RP2040-family stack guard: pico2 and pico2_w now mix 6 raw RP2350 TRNG words into the canary (ROSC samples
+  stay in as the fallback if the TRNG wait times out). Only the RP2040 boards (pico, pico_w, smk_kbd_rp2040)
+  still rely on ROSC RANDOMBIT, a weak source (correlated samples, as pico-sdk's own `pico_rand` notes), so
+  there the canary is hard to guess, not cryptographically random. Hardware-unverified on RP2350.
 - stm32wb stack guard: now checks `PWR_CR4.C2BOOT` and skips the RNG word if CPU2 was already released; FIXED, build-only.
 
 ## Hardware checks still pending
