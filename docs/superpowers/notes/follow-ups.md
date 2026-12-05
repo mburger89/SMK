@@ -50,8 +50,9 @@ on `swift-6.4-adoption`), all build-only.
 
 ## Known gaps, documented, no fix planned yet
 
-- stm32wb: a second bond-bank migration within one boot erases at runtime, which CPU2 may refuse
-  while connected; `hal_flash_bank` erase returns void, so BTstack cannot tell and those bonds revert.
+- stm32wb: a second bond-bank migration within one boot used to erase at runtime (CPU2 may refuse it while
+  connected); FIXED, build-only: `smk_bond_maintain` blanks the spare from the main loop while disconnected.
+  Residual: a second migration inside the same connection still erases at runtime.
 - stm32wb: a keymap COMMIT/ERASE while a BLE connection is up will probably time out (CPU2 needs
   >= 25 ms of RF idle). Workaround documented: disconnect BLE before uploading.
 - stm32wb: SHCI command waits are now bounded to 2 s (strong `shci_cmd_resp_wait`, `ble_hid_wb.c`) with a
@@ -59,8 +60,9 @@ on `swift-6.4-adoption`), all build-only.
   OFF) leaves CPU2's erase-activity state unknown, the next run is refused until reboot; and a CPU2 answering
   after 2 s is never reconciled (the latch is permanent until reset). A BLE_Init failure leaves BTstack parked
   in INITIALIZING (no retry, no error surfaced to the user).
-- nrf52840dk: a bond bank torn mid-erase (power loss) can read 0xFF while under-erased, and BTstack's
-  TLV has no checksum; not protected (the keymap store is, via `eraseEvenIfBlank`).
+- nrf52840dk: a bond bank torn mid-erase (power loss) could read 0xFF while under-erased; FIXED, build-only:
+  every bank erase is journaled (page `0xFC000`) and an unfinished one is redone at boot. Residual: a power
+  loss during the journal-page erase, about once per 512 bank erases.
 
 - SysTick clock (F4): `smk_now_ms/us` are monotonic only for main-context readers. A reader in an ISR of
   higher priority than SysTick could see the new `smkLastCyc` with the old `ms` and step back. No ISR
