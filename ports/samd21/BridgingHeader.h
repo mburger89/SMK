@@ -26,14 +26,7 @@ int smk_default_mode_is_wired(void);
 
 // Logging + cooperative delay (platform_glue.c)
 void kb_log(const char *msg);
-void vTaskDelay(uint32_t ticks); // shim: pumps USB then delays ~ticks ms
-
-// BLE HID is permanently out of scope (no radio on a XIAO M0) —
-// Sources/smk/Main.swift calls init_ble_hid()/send_keyboard_report()
-// unconditionally regardless of board, so platform_glue.c provides no-op
-// stubs for both.
-void init_ble_hid(void);
-void send_keyboard_report(uint8_t modifier, uint8_t *keycodes);
+void smk_platform_poll(void); // one cooperative service pass per scan (USB, and BLE where present); pacing is smk_scan_idle() in Swift
 
 // Runtime keymap store (ports/samd21/KeymapStoreStub.swift, build-only
 // no-op stub) is implemented directly in Swift — no C prototypes here.

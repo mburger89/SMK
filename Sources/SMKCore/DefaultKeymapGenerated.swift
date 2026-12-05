@@ -12,7 +12,7 @@
 /// sees, since no SMK_BOARD_* flag is defined there.
 #if SMK_BOARD_NRF52840DK
 // nrf52840dk (263 bytes)
-let defaultKeymapBytes: [UInt8] = [
+let defaultKeymapBytes: InlineArray<263, UInt8> = [
     5, 12, 0, 2, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9,
     10, 11, 12, 13, 14, 15, 16, 1, 30, 1, 31, 1, 32, 1, 33, 1,
     34, 1, 35, 1, 36, 1, 37, 1, 38, 1, 39, 1, 45, 1, 42, 1,
@@ -33,12 +33,12 @@ let defaultKeymapBytes: [UInt8] = [
 ]
 #elseif SMK_BOARD_FEATHER_NRF52840
 // feather_nrf52840 (6 bytes)
-let defaultKeymapBytes: [UInt8] = [
+let defaultKeymapBytes: InlineArray<6, UInt8> = [
     0, 0, 0, 0, 0, 0,
 ]
 #elseif SMK_BOARD_STM32F4_BLACKPILL
 // stm32f4_blackpill (116 bytes)
-let defaultKeymapBytes: [UInt8] = [
+let defaultKeymapBytes: InlineArray<116, UInt8> = [
     5, 5, 0, 2, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9,
     1, 30, 1, 31, 1, 32, 1, 33, 1, 34, 1, 20, 1, 26, 1, 8,
     1, 21, 1, 23, 1, 4, 1, 22, 1, 7, 1, 9, 1, 10, 2, 2,
@@ -50,13 +50,13 @@ let defaultKeymapBytes: [UInt8] = [
 ]
 #elseif SMK_BOARD_XIAO_M0
 // xiao_m0 (30 bytes)
-let defaultKeymapBytes: [UInt8] = [
+let defaultKeymapBytes: InlineArray<30, UInt8> = [
     3, 3, 1, 1, 0, 0, 2, 4, 10, 11, 8, 9, 1, 30, 1, 31,
     1, 32, 1, 33, 1, 34, 1, 35, 1, 36, 1, 37, 1, 38,
 ]
 #elseif SMK_BOARD_STM32WB_NUCLEO
 // stm32wb_nucleo (116 bytes)
-let defaultKeymapBytes: [UInt8] = [
+let defaultKeymapBytes: InlineArray<116, UInt8> = [
     5, 5, 0, 2, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9,
     1, 30, 1, 31, 1, 32, 1, 33, 1, 34, 1, 20, 1, 26, 1, 8,
     1, 21, 1, 23, 1, 4, 1, 22, 1, 7, 1, 9, 1, 10, 2, 2,
@@ -68,7 +68,7 @@ let defaultKeymapBytes: [UInt8] = [
 ]
 #elseif SMK_BOARD_KBD_RP2040
 // kbd_rp2040 (263 bytes)
-let defaultKeymapBytes: [UInt8] = [
+let defaultKeymapBytes: InlineArray<263, UInt8> = [
     5, 12, 1, 2, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9,
     10, 11, 12, 13, 14, 15, 16, 1, 30, 1, 31, 1, 32, 1, 33, 1,
     34, 1, 35, 1, 36, 1, 37, 1, 38, 1, 39, 1, 45, 1, 42, 1,
@@ -89,13 +89,13 @@ let defaultKeymapBytes: [UInt8] = [
 ]
 #elseif SMK_BOARD_TEST_BOARD
 // test_board (30 bytes)
-let defaultKeymapBytes: [UInt8] = [
+let defaultKeymapBytes: InlineArray<30, UInt8> = [
     3, 3, 1, 1, 0, 0, 1, 2, 21, 22, 23, 16, 1, 30, 1, 31,
     1, 32, 1, 33, 1, 34, 1, 35, 1, 36, 1, 37, 1, 38,
 ]
 #else
 // smk_kbd (263 bytes)
-let defaultKeymapBytes: [UInt8] = [
+let defaultKeymapBytes: InlineArray<263, UInt8> = [
     5, 12, 1, 2, 0, 0, 0, 1, 2, 3, 5, 6, 7, 8, 14, 15,
     18, 19, 20, 21, 22, 23, 17, 1, 30, 1, 31, 1, 32, 1, 33, 1,
     34, 1, 35, 1, 36, 1, 37, 1, 38, 1, 39, 1, 45, 1, 42, 1,

@@ -85,21 +85,35 @@ func MPSL_IRQ_TIMER0_Handler()
 // the only case this glue ever calls (radioIRQn=1, mpslLowPrioIRQn=20);
 // __NVIC_SetPriority's negative-IRQn (system exception, via SCB->SHP)
 // branch is intentionally not ported since nothing here needs it.
-private let nvicISER0 = UnsafeMutablePointer<UInt32>(bitPattern: UInt(0xE000_E100 as UInt32))!
-private let nvicIPBase = UnsafeMutablePointer<UInt8>(bitPattern: UInt(0xE000_E400 as UInt32))!
+//
+// Registers are swift-mmio (volatile) accesses at the same widths the
+// old `.pointee` code used: ISER is a 32-bit word store, IP a single byte
+// store (a wider store would also overwrite neighbouring IRQs' priorities).
+@Register(bitWidth: 8)
+struct NVICPriorityByte {
+    @ReadWrite(bits: 0..<8, as: UInt8.self) var value: VALUE
+}
+
+@RegisterBlock
+struct NVICBlock {
+    @RegisterBlock(offset: 0x000, stride: 4, count: 8) var iser: RegisterArray<GPIOWord>
+    @RegisterBlock(offset: 0x300, stride: 1, count: 240) var ip: RegisterArray<NVICPriorityByte>
+}
+
+private let nvic = NVICBlock(unsafeAddress: 0xE000_E100)
 
 private func nvicEnableIRQ(_ irqn: Int32) {
     guard irqn >= 0 else { return }
     let n = UInt32(irqn)
-    nvicISER0.advanced(by: Int(n >> 5)).pointee = UInt32(1) << (n & 0x1F)
+    nvic.iser[n >> 5].write { $0.value = UInt32(1) << (n & 0x1F) }
 }
 
 private func nvicSetPriority(_ irqn: Int32, _ priority: UInt32) {
     guard irqn >= 0 else { return }
-    nvicIPBase.advanced(by: Int(irqn)).pointee = UInt8(truncatingIfNeeded: priority << (8 - 3))
+    nvic.ip[irqn].write { $0.value = UInt8(truncatingIfNeeded: priority << (8 - 3)) }
 }
 
-@_cdecl("smk_mpsl_assert_handler")
+@c
 func smk_mpsl_assert_handler(_ file: UnsafePointer<CChar>?, _ line: UInt32) {
     while true {}
 }
@@ -142,18 +156,34 @@ func smk_mpsl_assert_handler(_ file: UnsafePointer<CChar>?, _ line: UInt32) {
 // etc.) on this same register. INTENSET on nRF52 is write-1-to-set /
 // write-0-is-no-op (never a plain read-modify-write), so ORing in just
 // the USB bits below cannot clobber MPSL's bits regardless of init order.
-private let powerBase = UnsafeMutablePointer<UInt32>(bitPattern: UInt(0x4000_0000 as UInt32))!
-private let powerEventsUSBDetected = powerBase.advanced(by: 0x11C / 4)
-private let powerEventsUSBRemoved = powerBase.advanced(by: 0x120 / 4)
-private let powerEventsUSBPwrRdy = powerBase.advanced(by: 0x124 / 4)
-private let powerIntenSet = powerBase.advanced(by: 0x304 / 4)
-private let powerUSBRegStatus = powerBase.advanced(by: 0x438 / 4)
+// (swift-mmio's `write { }` starts from an all-zero word, so setting the
+// three fields below stores exactly bits 7|8|9, as the old code did.)
 
-private let powerIntenUSBDetectedMsk: UInt32 = 1 << 7
-private let powerIntenUSBRemovedMsk: UInt32 = 1 << 8
-private let powerIntenUSBPwrRdyMsk: UInt32 = 1 << 9
-private let powerUSBRegVbusDetectMsk: UInt32 = 1 << 0
-private let powerUSBRegOutputRdyMsk: UInt32 = 1 << 1
+// INTENSET: only the three USB event bits this file touches are modelled.
+@Register(bitWidth: 32)
+struct PowerIntenSet {
+    @ReadWrite(bits: 7..<8, as: Bool.self) var usbdetected: USBDETECTED
+    @ReadWrite(bits: 8..<9, as: Bool.self) var usbremoved: USBREMOVED
+    @ReadWrite(bits: 9..<10, as: Bool.self) var usbpwrrdy: USBPWRRDY
+}
+
+// USBREGSTATUS: VBUSDETECT = bit 0, OUTPUTRDY = bit 1.
+@Register(bitWidth: 32)
+struct PowerUSBRegStatus {
+    @ReadOnly(bits: 0..<1, as: Bool.self) var vbusdetect: VBUSDETECT
+    @ReadOnly(bits: 1..<2, as: Bool.self) var outputrdy: OUTPUTRDY
+}
+
+@RegisterBlock
+struct PowerBlock {
+    @RegisterBlock(offset: 0x11C) var eventsUSBDetected: Register<GPIOWord>
+    @RegisterBlock(offset: 0x120) var eventsUSBRemoved: Register<GPIOWord>
+    @RegisterBlock(offset: 0x124) var eventsUSBPwrRdy: Register<GPIOWord>
+    @RegisterBlock(offset: 0x304) var intenset: Register<PowerIntenSet>
+    @RegisterBlock(offset: 0x438) var usbregstatus: Register<PowerUSBRegStatus>
+}
+
+private let power = PowerBlock(unsafeAddress: 0x4000_0000)
 
 // dcd_nrf5x.c's tusb_hal_nrf_power_event event codes (see comment above).
 private let usbEvtDetected: UInt32 = 0
@@ -182,10 +212,14 @@ func tusb_hal_nrf_power_event(_ event: UInt32)
 // the SCB->VTOR relocation bug and Main.swift's empty-matrix early
 // return. USB power init is a property of having a USB peripheral, not of
 // running a radio stack, so it is deliberately not coupled to MPSL again.
-@_cdecl("smk_usb_power_init")
+@c
 func smk_usb_power_init() {
     smk_boot_stage(2) // entered smk_usb_power_init
-    powerIntenSet.pointee = powerIntenUSBDetectedMsk | powerIntenUSBRemovedMsk | powerIntenUSBPwrRdyMsk
+    power.intenset.write {
+        $0.usbdetected = true
+        $0.usbremoved = true
+        $0.usbpwrrdy = true
+    }
     smk_boot_stage(3) // POWER INTENSET written
 
     // On boards that run MPSL, mpsl_init() already enables this NVIC line
@@ -198,13 +232,13 @@ func smk_usb_power_init() {
     nvicEnableIRQ(powerClockIRQn)
     smk_boot_stage(4) // POWER_CLOCK NVIC line enabled
 
-    let status = powerUSBRegStatus.pointee
+    let status = power.usbregstatus.read()
     smk_boot_stage(5) // USBREGSTATUS read
-    if status & powerUSBRegVbusDetectMsk != 0 {
+    if status.vbusdetect {
         tusb_hal_nrf_power_event(usbEvtDetected)
     }
     smk_boot_stage(6) // DETECTED handled (or skipped)
-    if status & powerUSBRegOutputRdyMsk != 0 {
+    if status.outputrdy {
         tusb_hal_nrf_power_event(usbEvtReady)
     }
     smk_boot_stage(7) // READY handled (or skipped) — power init complete
@@ -218,7 +252,7 @@ func smk_usb_power_init() {
 @_extern(c, "smk_boot_stage")
 func smk_boot_stage(_ stage: UInt32)
 
-@_cdecl("mpsl_glue_init")
+@c
 func mpsl_glue_init() {
     // nil clock config = default RC low-frequency clock source (per
     // mpsl_init's doc comment). A real crystal LFCLK config improves BLE
@@ -228,6 +262,13 @@ func mpsl_glue_init() {
     if err != 0 {
         while true {} // fatal — nothing meaningful to do without MPSL
     }
+
+    // The keymap store and the bond banks erase and program flash inside MPSL
+    // timeslots (FlashSync.swift). The session context must be handed over
+    // while no session is open, i.e. now.
+    #if !SMK_BOARD_FEATHER_NRF52840
+    smkFlashSyncInit()
+    #endif
 
     nvicSetPriority(radioIRQn, 0) // MPSL_HIGH_IRQ_PRIORITY, per mpsl.rst
     nvicEnableIRQ(radioIRQn)
@@ -253,20 +294,20 @@ func mpsl_glue_init() {
 // application-provided forwarding handler, these vector-table slots (in
 // gcc_startup_nrf52840.S) fall through to the weak Default_Handler
 // (infinite loop) and hang the firmware the moment MPSL's internal
-// scheduler first fires RTC0 — same @_cdecl mechanism app_main_swift uses
+// scheduler first fires RTC0 — same @c mechanism app_main_swift uses
 // to be found by name, here found by the vector table in
 // gcc_startup_nrf52840.S instead of C's main().
-@_cdecl("RADIO_IRQHandler")
+@c
 func RADIO_IRQHandler() {
     MPSL_IRQ_RADIO_Handler()
 }
 
-@_cdecl("RTC0_IRQHandler")
+@c
 func RTC0_IRQHandler() {
     MPSL_IRQ_RTC0_Handler()
 }
 
-@_cdecl("TIMER0_IRQHandler")
+@c
 func TIMER0_IRQHandler() {
     MPSL_IRQ_TIMER0_Handler()
 }
@@ -289,7 +330,7 @@ func TIMER0_IRQHandler() {
 // Order doesn't matter: MPSL's handler only touches CLOCK-side event
 // registers, this only touches POWER-side ones (EVENTS_USBDETECTED/
 // _USBREMOVED/_USBPWRRDY), so the two forwards are independent.
-@_cdecl("POWER_CLOCK_IRQHandler")
+@c
 func POWER_CLOCK_IRQHandler() {
     // Skipped on feather_nrf52840: main() never calls mpsl_glue_init() on
     // that board, so MPSL's internal state is uninitialised and handing it
@@ -299,33 +340,33 @@ func POWER_CLOCK_IRQHandler() {
     MPSL_IRQ_CLOCK_Handler()
     #endif
 
-    if powerEventsUSBDetected.pointee != 0 {
-        powerEventsUSBDetected.pointee = 0 // write 0 clears an EVENTS_ register on nRF52
+    if power.eventsUSBDetected.read().value != 0 {
+        power.eventsUSBDetected.write { $0.value = 0 } // write 0 clears an EVENTS_ register on nRF52
         tusb_hal_nrf_power_event(usbEvtDetected)
     }
-    if powerEventsUSBRemoved.pointee != 0 {
-        powerEventsUSBRemoved.pointee = 0
+    if power.eventsUSBRemoved.read().value != 0 {
+        power.eventsUSBRemoved.write { $0.value = 0 }
         tusb_hal_nrf_power_event(usbEvtRemoved)
     }
-    if powerEventsUSBPwrRdy.pointee != 0 {
-        powerEventsUSBPwrRdy.pointee = 0
+    if power.eventsUSBPwrRdy.read().value != 0 {
+        power.eventsUSBPwrRdy.write { $0.value = 0 }
         tusb_hal_nrf_power_event(usbEvtReady)
     }
 }
 
 // Application must call this promptly (per mpsl.rst, "within a couple of
 // ms") whenever mpslLowPrioIRQn fires. Wired from platform_glue.c's
-// vTaskDelay shim (called every scan tick, same as kb_usb_task()) rather
+// smk_platform_poll (called every scan tick, same as kb_usb_task()) rather
 // than from the ISR itself — matches this project's existing
 // poll-from-the-cooperative-loop style (see ble_kbd_uart_poll() in
 // ports/rp2040/platform/ble_hid_kbd_uart.c for the RP2040 equivalent
 // pattern).
-@_cdecl("mpsl_glue_poll")
+@c
 func mpsl_glue_poll() {
     mpsl_low_priority_process()
 }
 
-@_cdecl("SWI0_EGU0_IRQHandler")
+@c
 func SWI0_EGU0_IRQHandler() {
     // Intentionally empty — mpsl_glue_poll() is called unconditionally
     // from the main loop every tick rather than gated on this ISR firing,

@@ -7,22 +7,23 @@
 // shared application layer (Sources/smk, Sources/SMKCore) is wired in.
 //
 // This is a build-only pass — no hardware exists for this board yet (see
-// docs/superpowers/specs/2026-08-09-nrf52840-support-design.md). kb_log and
-// vTaskDelay below are therefore placeholders, flagged for real
-// implementations once Tasks 4-7 (USB/BLE) and hardware bring-up land:
+// docs/superpowers/specs/2026-08-09-nrf52840-support-design.md). kb_log
+// below is therefore a placeholder, flagged for a real
+// implementation once Tasks 4-7 (USB/BLE) and hardware bring-up land:
 //   - kb_log: no-op. Real firmware should route this to RTT (SEGGER
 //     Real-Time Transfer, the usual no-UART-required logging channel for
 //     nRF52 boards) or a UART, once one is selected.
-//   - vTaskDelay: busy-loop only. Real timing should come from NRF_RTC (a
-//     low-power hardware timer) once MPSL/SoftDevice Controller init
-//     (Task 5) claims ownership of the relevant peripherals — this must be
-//     coordinated with that init, not implemented independently here.
+//   - pacing is no longer here: smk_scan_idle in ports/common/ScanIdle.swift
+//     (SysTick clock), with smk_platform_poll below as its service pass.
 
 #include <stdint.h>
 
+extern void smk_systick_start(void); // SysTick 1 ms clock (ports/common/SysTickClock.swift)
+extern uint32_t smk_stack_guard_seed(void); // Swift: ports/nrf52840/StackGuardSeed.swift
+extern uintptr_t __stack_chk_guard; // newlib-nano's .bss canary word (see ports/common/StackGuard.swift)
 extern void app_main_swift(void); // shared entry point (Sources/smk/Main.swift)
 // kb_usb_task (Task 4, ports/nrf52840/UsbHid.swift) pumps TinyUSB. Task 4's
-// own UsbHid.swift header comment already claimed vTaskDelay calls this
+// own UsbHid.swift header comment already claimed the scan-loop shim calls this
 // "via its own extern void kb_usb_task(void) declaration" — that turned out
 // not to actually be true in this file (no declaration, no call site
 // existed), so this pass adds both, fixing what would otherwise be a
@@ -47,7 +48,7 @@ extern void btstack_run_loop_embedded_execute_once(void); // pumps BTstack's tim
 // board has, so they're used as a three-stage boot probe:
 //   red   on  = main() reached (VTOR relocated)
 //   green on  = smk_usb_power_init() returned (USB pull-up asserted)
-//   blue blink = the scan loop is turning (vTaskDelay is being called)
+//   blue blink = the scan loop is turning (smk_platform_poll is being called)
 // Pin numbers are the Seeed XIAO nRF52840 mapping (P0.26 red, P0.30 green,
 // P0.06 blue, all active LOW). This board's JSON declares an empty matrix,
 // so none of these can collide with a scanned pin.
@@ -106,34 +107,27 @@ void kb_log(const char *msg) {
     (void)msg;
 }
 
-// --- Cooperative delay shim ----------------------------------------------
-// The shared scan loop calls vTaskDelay(1) once per tick. Placeholder
-// busy-loop only (no RTOS, no calibrated timer yet) — real timing should
-// use NRF_RTC once Task 5's MPSL init claims the relevant peripherals.
-// Loop count is an uncalibrated guess, NOT a real millisecond delay.
-//
-// kb_usb_task() pumps TinyUSB (see extern declaration above for why it's
-// added here, alongside mpsl_glue_poll()). mpsl_glue_poll() is called
-// every tick (same cooperative-poll pattern) to pump MPSL's low-priority
-// work queue promptly, per mpsl.rst's "call within a couple of ms of the
-// low_prio_irq firing" contract — see MpslGlue.swift's SWI0_EGU0_IRQHandler
-// comment for why this project polls unconditionally rather than gating on
-// that ISR. sdc_transport_poll() (Task 7) drains SDC's HCI event/data queue
-// into BTstack the same way — without this call, BTstack never sees
-// incoming HCI events and init_ble_hid() hangs or silently does nothing
-// past hci_power_control(). btstack_run_loop_embedded_execute_once() (Task
-// 7 fix round, Critical #2) is BTstack's own run loop pump — separate from
-// sdc_transport_poll() above, which only forwards raw HCI packets; this
-// call is what actually processes those packets into state transitions,
-// fires timers, and runs deferred callbacks (see ble_hid_sdc.c's
-// init_ble_hid() for where this run loop gets installed via
-// btstack_run_loop_init()).
-void vTaskDelay(uint32_t ticks) {
+// --- Cooperative poll ------------------------------------------------------
+// Called once per scan by smk_scan_idle() (ports/common/ScanIdle.swift), which
+// then spins until the real 1 ms scan period (SysTick clock,
+// ports/common/SysTickClock.swift) has elapsed. This used to be vTaskDelay(),
+// an uncalibrated busy loop; pacing now lives in the Swift pacer. Only the
+// cooperative service calls remain here:
+//   - kb_usb_task() pumps TinyUSB.
+//   - mpsl_glue_poll() pumps MPSL's low-priority work queue promptly, per
+//     mpsl.rst's "call within a couple of ms of the low_prio_irq firing"
+//     contract (see MpslGlue.swift's SWI0_EGU0_IRQHandler comment for why this
+//     project polls unconditionally rather than gating on that ISR).
+//   - sdc_transport_poll() drains SDC's HCI event/data queue into BTstack;
+//     without it BTstack never sees HCI events and init_ble_hid() hangs.
+//   - btstack_run_loop_embedded_execute_once() is BTstack's own run-loop pump
+//     (timers, deferred callbacks; see ble_hid_sdc.c's init_ble_hid()).
+void smk_platform_poll(void) {
 #if SMK_BOARD_FEATHER_NRF52840
-    // Stage 3: the scan loop is turning. Divided down so the blink is
-    // visible to the eye rather than a blur at the tick rate.
+    // Stage 3: the scan loop is turning. This runs once per 1 ms scan, so
+    // divide down to a visible ~250 ms per toggle rather than a blur.
     static uint32_t smk_blink_counter = 0;
-    if (++smk_blink_counter >= 20) {
+    if (++smk_blink_counter >= 250) {
         smk_blink_counter = 0;
         static uint32_t smk_blink_state = 0;
         smk_blink_state ^= 1u;
@@ -157,10 +151,6 @@ void vTaskDelay(uint32_t ticks) {
     sdc_transport_poll();
     btstack_run_loop_embedded_execute_once();
 #endif
-    if (ticks == 0) ticks = 1;
-    for (volatile uint32_t i = 0; i < ticks * 100000u; i++) {
-        __asm__ volatile("nop");
-    }
 }
 
 // --- Connection-mode config ------------------------------------------------
@@ -223,18 +213,30 @@ static void smk_relocate_vector_table(void) {
 // --- Entry point -----------------------------------------------------------
 int main(void) {
 #if SMK_BOARD_FEATHER_NRF52840
+    // The app's vector table first, so even a fault inside the seed below
+    // dispatches to this image's handlers, not the bootloader's.
+    smk_relocate_vector_table();
+#endif
+    // Before any interrupt source or MPSL is started: seed the stack-protector
+    // canary. The Swift entropy reader is an ordinary call that has returned
+    // before the store, so no protected frame is live across the write; this
+    // main() is plain C (no -fstack-protector).
+    __stack_chk_guard = (uintptr_t)smk_stack_guard_seed();
+#if SMK_BOARD_FEATHER_NRF52840
     // VTOR must be fixed before anything can safely take an interrupt.
     // mpsl_glue_init() is skipped entirely on this board — this bring-up
     // pass is USB HID only (see Sources/smk/Main.swift's
     // SMK_BOARD_FEATHER_NRF52840 branch, which also skips init_ble_hid()),
     // and MPSL claiming RTC0/TIMER0/RADIO interrupts was the most likely
-    // immediate trigger of the stale-VTOR crash before this fix.
-    smk_relocate_vector_table();
+    // immediate trigger of the stale-VTOR crash before this fix. (VTOR is
+    // relocated at the very top of main().)
+    smk_systick_start(); // after VTOR relocation: the SysTick vector must be the app's
     smk_led_init(SMK_LED_RED);
     smk_led_init(SMK_LED_GREEN);
     smk_led_init(SMK_LED_BLUE);
     smk_boot_stage(1); // stage 1: main() is running
 #else
+    smk_systick_start(); // real clock for the scan pacer and BTstack timers
     mpsl_glue_init(); // bring up MPSL before the scan loop starts (Task 5)
 #endif
     // Every board, MPSL or not — see the extern declaration above. Runs

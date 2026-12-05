@@ -46,12 +46,37 @@ import Glibc
 @_extern(c, "printf")
 func printf(_ format: UnsafePointer<CChar>, _ arg: UnsafePointer<CChar>) -> Int32
 
-// Interpolating log helper (numeric values ride Swift string interpolation,
-// emitted through the single-string printf binding above).
-private func kbLogDbg(_ s: String) {
-    var bytes = Array(s.utf8) + [0]
-    bytes.withUnsafeBufferPointer { p in
-        _ = printf("[SMK] %s\n", UnsafeRawPointer(p.baseAddress!).assumingMemoryBound(to: CChar.self))
+// Log helper for a fixed message plus one integer code, printed as "[SMK] <msg> rc=<n>".
+// The code is rendered to ASCII by hand and goes out through the single-string printf binding
+// above: no String interpolation (that links Swift's String/Unicode machinery), and no second
+// @_extern(c, "printf") signature (two conflicting declarations of one C symbol crash swiftc's
+// IRGen).
+private func kbLogRc(_ msg: UnsafePointer<CChar>, _ rc: Int32) {
+    // The whole line goes out in one printf so a concurrent log from another
+    // task cannot land between the message and its code. Capacity: prefix 6 +
+    // message (capped at 120) + " rc=" 4 + sign and 10 digits 11 + "\n" + NUL.
+    var line = InlineArray<144, UInt8>(repeating: 0)
+    var n = 0
+    func put(_ b: UInt8) { line[n] = b; n += 1 }
+    func putLiteral(_ s: StaticString) { s.withUTF8Buffer { for b in $0 { put(b) } } }
+    putLiteral("[SMK] ")
+    var i = 0
+    while i < 120, msg[i] != 0 { put(UInt8(bitPattern: msg[i])); i += 1 }
+    putLiteral(" rc=")
+    var digits = InlineArray<10, UInt8>(repeating: 0)
+    var d = 0
+    var mag = rc.magnitude
+    repeat {
+        digits[d] = UInt8(truncatingIfNeeded: 0x30 + mag % 10)
+        mag /= 10
+        d += 1
+    } while mag != 0
+    if rc < 0 { put(0x2D) }
+    while d > 0 { d -= 1; put(digits[d]) }
+    put(0x0A)
+    // line[n] is still the zero fill: the NUL terminator.
+    line.span.withUnsafeBufferPointer { p in
+        _ = printf("%s", UnsafeRawPointer(p.baseAddress!).assumingMemoryBound(to: CChar.self))
     }
 }
 
@@ -89,9 +114,12 @@ func kb_log(_ msg: UnsafePointer<CChar>) {
 private let hidReportMapBytes: [UInt8] = hidKeyboardReportMap
 
 // NUL-terminated so the pointers can serve as C strings.
-private let deviceNameBytes: [UInt8] = Array("SMK Keyboard".utf8) + [0]
-private let manufacturerBytes: [UInt8] = Array("Swift".utf8) + [0]
-private let serialNumberBytes: [UInt8] = Array("123456".utf8) + [0]
+// "SMK Keyboard" + NUL, spelled as bytes: no String.utf8 on the shipped path.
+private let deviceNameBytes: [UInt8] = [0x53, 0x4D, 0x4B, 0x20, 0x4B, 0x65, 0x79, 0x62, 0x6F, 0x61, 0x72, 0x64, 0x00]
+// "Swift" + NUL, spelled as bytes: no String.utf8 on the shipped path.
+private let manufacturerBytes: [UInt8] = [0x53, 0x77, 0x69, 0x66, 0x74, 0x00]
+// "123456" + NUL, spelled as bytes: no String.utf8 on the shipped path.
+private let serialNumberBytes: [UInt8] = [0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x00]
 
 // Permanent (never-freed) storage for every buffer the HID/BLE stack keeps
 // a pointer into past init — the Swift equivalent of the C original's
@@ -137,7 +165,7 @@ let espHiddDisconnectEvent = ESP_HIDD_DISCONNECT_EVENT.rawValue
 // Registered as esp_hidd_dev_init's `esp_event_handler_t callback` param —
 // a plain Swift function passed as a @convention(c) value now that the
 // registration call itself is Swift (no C forward declaration left, so no
-// @_cdecl needed). The `base` param is esp_event_base_t (a const char *).
+// @c needed). The `base` param is esp_event_base_t (a const char *).
 func bleHiddEventCallback(_ handlerArgs: UnsafeMutableRawPointer?, _ base: UnsafePointer<CChar>?, _ id: Int32, _ eventData: UnsafeMutableRawPointer?) {
     switch id {
     case espHiddStartEvent:
@@ -161,16 +189,84 @@ func bleHiddEventCallback(_ handlerArgs: UnsafeMutableRawPointer?, _ base: Unsaf
     }
 }
 
-func send_keyboard_report(_ modifier: UInt8, _ keycodes: UnsafePointer<UInt8>) {
-    guard let dev = hidDev, esp_hidd_dev_connected(dev) else { return }
-    var report = [UInt8](repeating: 0, count: 8)
+// ---------------------------------------------------------------------------
+// GAP listener: connection handle, negotiated parameters, optional fast request
+// ---------------------------------------------------------------------------
+// esp_hidd keeps the NimBLE GAP callback private and its CONNECT event carries
+// no connection handle (esp_hid/src/nimble_hidd.c), so the handle -- needed to
+// ask for different connection parameters, and by anything else that talks to
+// the link -- comes from a separate listener (ble_gap_event_listener_register).
+// Always registered: it records `smkBleConnHandle` (0xFFFF = not connected) and
+// logs the parameters the host actually granted ("BLE conn: itvl=..."). Only the
+// request for a 7.5-15 ms interval with peripheral latency is opt-in
+// (CONFIG_SMK_BLE_FAST_CONN_PARAMS), so a default smk_kbd build keeps whatever
+// the host picks.
+var smkBleConnHandle: UInt16 = 0xFFFF
+
+// Must outlive the registration: NimBLE links it into its listener list.
+private var smkGapListener = ble_gap_event_listener()
+
+private func logBleConn(interval: UInt16, latency: UInt16) {
+    var line = InlineArray<48, UInt8>(repeating: 0)
+    _ = formatBleConnLine(interval: interval, latency: latency, into: &line)
+    line.span.withUnsafeBufferPointer { kb_log(UnsafeRawPointer($0.baseAddress!).assumingMemoryBound(to: CChar.self)) }
+}
+
+private func smkGapListenerCb(_ event: UnsafeMutablePointer<ble_gap_event>?, _ arg: UnsafeMutableRawPointer?) -> Int32 {
+    guard let event = event else { return 0 }
+    switch Int32(event.pointee.type) {
+    case BLE_GAP_EVENT_CONNECT:
+        if event.pointee.connect.status == 0 {
+            smkBleConnHandle = event.pointee.connect.conn_handle
+            #if SMK_BLE_FAST_CONN_PARAMS
+            var params = ble_gap_upd_params()
+            params.itvl_min = smkBleConnItvlMin
+            params.itvl_max = smkBleConnItvlMax
+            params.latency = smkBleConnLatency
+            params.supervision_timeout = smkBleSupervisionTimeout
+            params.min_ce_len = 0
+            params.max_ce_len = 0
+            let rc = ble_gap_update_params(smkBleConnHandle, &params)
+            // BLE_HS_EALREADY: the host already started an update; nothing to do.
+            if rc != 0 && rc != Int32(BLE_HS_EALREADY) { kb_log("BLE conn param request failed") }
+            #endif
+        }
+    case BLE_GAP_EVENT_DISCONNECT:
+        smkBleConnHandle = 0xFFFF
+        #if SMK_IDLE_SCAN
+        smkBleIdleLatencyReset()
+        #endif
+    case BLE_GAP_EVENT_CONN_UPDATE:
+        // Not under light sleep: kb_log goes through the console, and printing
+        // into a sleeping or host-less USB-Serial-JTAG can block (4.7). The
+        // idle transitions also fire this event.
+        #if !SMK_PM_LIGHT_SLEEP
+        if event.pointee.conn_update.status == 0 {
+            var desc = ble_gap_conn_desc()
+            if ble_gap_conn_find(event.pointee.conn_update.conn_handle, &desc) == 0 {
+                logBleConn(interval: desc.conn_itvl, latency: desc.conn_latency)
+            }
+        }
+        #endif
+    default:
+        break
+    }
+    return 0
+}
+
+/// Not connected counts as accepted (deliberate drop, as before); only a
+/// failed `esp_hidd_dev_input_set` asks the caller to retry.
+func send_keyboard_report(_ modifier: UInt8, _ keycodes: UnsafePointer<UInt8>) -> Bool {
+    guard let dev = hidDev, esp_hidd_dev_connected(dev) else { return true }
+    var report = InlineArray<8, UInt8>(repeating: 0)
     report[0] = modifier
     // report[1] stays 0 (Reserved byte).
     for i in 0..<6 { report[2 + i] = keycodes[i] }
     // Map index 0, Report ID 1 (matches hidReportMapBytes above). Mutable
     // buffer pointer: esp_hidd_dev_input_set's real imported signature
     // takes non-const `uint8_t *data`.
-    _ = report.withUnsafeMutableBufferPointer { esp_hidd_dev_input_set(dev, 0, 1, $0.baseAddress!, 8) }
+    var ms = report.mutableSpan
+    return ms.withUnsafeMutableBufferPointer { esp_hidd_dev_input_set(dev, 0, 1, $0.baseAddress!, 8) } == 0
 }
 
 // Reports a 0-100 battery level via the standard BLE Battery Service —
@@ -214,22 +310,24 @@ private func smkUploadAccessCb(_ connHandle: UInt16, _ attrHandle: UInt16, _ ctx
         return Int32(BLE_ATT_ERR_UNLIKELY)
     }
 
-    var packet = [UInt8](repeating: 0, count: smkUploadPacketLen)
+    var packet = InlineArray<32, UInt8>(repeating: 0) // smkUploadPacketLen
     var len: UInt16 = 0
-    let flatOk = packet.withUnsafeMutableBufferPointer { buf in
+    var packetSpan = packet.mutableSpan
+    let flatOk = packetSpan.withUnsafeMutableBufferPointer { buf in
         ble_hs_mbuf_to_flat(ctxt.pointee.om, buf.baseAddress!, UInt16(buf.count), &len) == 0
     }
     guard flatOk else { return Int32(BLE_ATT_ERR_UNLIKELY) }
     guard len == UInt16(smkUploadPacketLen) else { return Int32(BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN) }
 
-    var response = [UInt8](repeating: 0, count: smkUploadPacketLen)
-    packet.withUnsafeBufferPointer { pkt in
-        response.withUnsafeMutableBufferPointer { resp in
+    var response = InlineArray<32, UInt8>(repeating: 0) // smkUploadPacketLen
+    var responseSpan = response.mutableSpan
+    packet.span.withUnsafeBufferPointer { pkt in
+        responseSpan.withUnsafeMutableBufferPointer { resp in
             smk_keymap_dispatch_packet(pkt.baseAddress!, resp.baseAddress!)
         }
     }
 
-    let om = response.withUnsafeBufferPointer { resp in
+    let om = response.span.withUnsafeBufferPointer { resp in
         ble_hs_mbuf_from_flat(resp.baseAddress!, UInt16(resp.count))
     }
     guard let om else { return Int32(BLE_ATT_ERR_INSUFFICIENT_RES) }
@@ -328,7 +426,7 @@ private func startAdvertising() {
 
     let rc1 = ble_gap_adv_set_fields(&fields)
     guard rc1 == 0 else {
-        kbLogDbg("error setting advertisement data rc=\(rc1)")
+        kbLogRc("error setting advertisement data", rc1)
         return
     }
 
@@ -338,7 +436,7 @@ private func startAdvertising() {
     rspFields.uuids128_is_complete = 1
     let rc2 = ble_gap_adv_rsp_set_fields(&rspFields)
     guard rc2 == 0 else {
-        kbLogDbg("error setting scan response data rc=\(rc2)")
+        kbLogRc("error setting scan response data", rc2)
         return
     }
 
@@ -351,7 +449,7 @@ private func startAdvertising() {
     // value is spelled directly).
     let rc3 = ble_gap_adv_start(0, nil, Int32.max, &advParams, nil, nil)
     guard rc3 == 0 else {
-        kbLogDbg("error enabling advertisement rc=\(rc3)")
+        kbLogRc("error enabling advertisement", rc3)
         return
     }
     kb_log("Advertising started")
@@ -454,9 +552,25 @@ func init_ble_hid() {
     ble_hs_cfg.sm_our_key_dist = UInt8(BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID)
     ble_hs_cfg.sm_their_key_dist = UInt8(BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID)
 
+    // GAP listener (connection handle / negotiated-parameter log / optional
+    // fast-interval request) -- before the host task runs, so no connect is missed.
+    _ = ble_gap_event_listener_register(&smkGapListener, smkGapListenerCb, nil)
+
     // Enable the NimBLE stack (nimble_port_init() already ran above, before
     // esp_hidd_dev_init()). esp_nimble_enable takes the host task entry
     // point as a bare `void *`.
     let hostTask: @convention(c) (UnsafeMutableRawPointer?) -> Void = ble_hid_host_task
     _ = esp_nimble_enable(unsafeBitCast(hostTask, to: UnsafeMutableRawPointer.self))
+}
+
+struct BleHidTransport: HIDTransport {
+    func send(_ report: borrowing HIDReport) -> Bool {
+        let modifier = report.modifier
+        return report.withKeyBytes { send_keyboard_report(modifier, $0) }
+    }
+}
+
+func makeBleTransport() -> (any HIDTransport)? {
+    init_ble_hid()
+    return BleHidTransport()
 }

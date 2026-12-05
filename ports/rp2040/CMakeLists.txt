@@ -26,84 +26,24 @@ if(NOT DEFINED ENV{PICO_SDK_PATH} AND NOT PICO_SDK_PATH)
     set(ENV{PICO_SDK_PATH} "$ENV{HOME}/pico-sdk")
 endif()
 
+# Size: pico-sdk defaults an unset build type to Release (-O3). MinSizeRel is -Os -DNDEBUG.
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE MinSizeRel CACHE STRING "" FORCE)
+endif()
+
 include(${CMAKE_CURRENT_LIST_DIR}/pico_sdk_import.cmake)
 
 # ---------------------------------------------------------------------------
-# Swift toolchain discovery
-# Prefer SWIFTC env/CMake var, then scan ~/Library/Developer/Toolchains for a
-# toolchain that both recognizes this board's Embedded target triple
-# (armv6m-none-none-eabi for pico/pico_w, armv8m.main-none-none-eabi for
-# pico2/pico2_w) AND actually ships a usable stdlib for it — verified by
-# typechecking a trivial probe source, not just by -print-target-info (which
-# can return success even when the stdlib itself is missing).
+# Swift toolchain discovery — shared finder, see cmake/FindEmbeddedSwiftc.cmake
+# (requires Swift >= 6.4 with a real Embedded stdlib for the target triple).
 # ---------------------------------------------------------------------------
-if(NOT SWIFTC_PATH OR NOT EXISTS "${SWIFTC_PATH}")
-    if(DEFINED ENV{SWIFTC_PATH} AND EXISTS "$ENV{SWIFTC_PATH}")
-        set(SWIFTC_PATH "$ENV{SWIFTC_PATH}" CACHE PATH "Path to swiftc")
-    endif()
+if(SMK_TARGET_BOARD STREQUAL "pico2" OR SMK_TARGET_BOARD STREQUAL "pico2_w")
+    set(_probe_target "armv8m.main-none-none-eabi")
+else()
+    set(_probe_target "armv6m-none-none-eabi")
 endif()
-
-if(NOT SWIFTC_PATH OR NOT EXISTS "${SWIFTC_PATH}")
-    set(_tc_dirs
-        "$ENV{HOME}/Library/Developer/Toolchains"
-        "/Library/Developer/Toolchains"
-    )
-    if(SMK_TARGET_BOARD STREQUAL "pico2" OR SMK_TARGET_BOARD STREQUAL "pico2_w")
-        set(_probe_target "armv8m.main-none-none-eabi")
-    else()
-        set(_probe_target "armv6m-none-none-eabi")
-    endif()
-    # -print-target-info below only confirms LLVM recognizes the target
-    # triple, not that this toolchain ships a prebuilt Embedded Swift
-    # stdlib for it (confirmed: swift-6.3.2-RELEASE returns 0 for
-    # -target armv8m.main-none-none-eabi -print-target-info yet has no
-    # such stdlib, failing later at the real build with "could not find
-    # module 'Swift'"). Typecheck a trivial probe source against the
-    # target as a second, stronger gate before accepting a toolchain.
-    set(_smk_probe_src "${CMAKE_BINARY_DIR}/_smk_toolchain_probe.swift")
-    file(WRITE "${_smk_probe_src}" "public func _smkToolchainProbe() {}\n")
-    foreach(_dir ${_tc_dirs})
-        file(GLOB _tcs "${_dir}/*.xctoolchain")
-        foreach(_tc ${_tcs})
-            set(_sc "${_tc}/usr/bin/swiftc")
-            if(EXISTS "${_sc}")
-                execute_process(
-                    COMMAND "${_sc}" -target ${_probe_target}
-                            -enable-experimental-feature Embedded
-                            -print-target-info
-                    RESULT_VARIABLE _ok OUTPUT_QUIET ERROR_QUIET
-                )
-                if(_ok EQUAL 0)
-                    execute_process(
-                        COMMAND "${_sc}" -target ${_probe_target}
-                                -enable-experimental-feature Embedded
-                                -parse-as-library
-                                -typecheck
-                                "${_smk_probe_src}"
-                        RESULT_VARIABLE _stdlib_ok OUTPUT_QUIET ERROR_QUIET
-                    )
-                    if(_stdlib_ok EQUAL 0)
-                        set(SWIFTC_PATH "${_sc}" CACHE PATH "Path to swiftc")
-                        break()
-                    endif()
-                endif()
-            endif()
-        endforeach()
-        if(SWIFTC_PATH)
-            break()
-        endif()
-    endforeach()
-endif()
-
-if(NOT SWIFTC_PATH OR NOT EXISTS "${SWIFTC_PATH}")
-    message(FATAL_ERROR
-        "Swift compiler (swiftc) supporting ${_probe_target} Embedded (with a "
-        "real stdlib for it) not found.\n"
-        "Set SWIFTC_PATH to the path of a compatible swiftc, e.g.:\n"
-        "  cmake -DSWIFTC_PATH=~/Library/Developer/Toolchains/"
-        "<toolchain>.xctoolchain/usr/bin/swiftc ...")
-endif()
-message(STATUS "Using Swift compiler: ${SWIFTC_PATH}")
+include(${CMAKE_CURRENT_LIST_DIR}/../../cmake/FindEmbeddedSwiftc.cmake)
+smk_find_embedded_swiftc(${_probe_target})
 
 # Tell CMake where the Swift compiler is before project() / enable_language().
 set(CMAKE_Swift_COMPILER "${SWIFTC_PATH}")
@@ -172,18 +112,29 @@ set(SHARED_SWIFT_SRCS
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/HIDReportMap.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/smk/KeyMatrix.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/Debounce.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/KeyBitset.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/ConnectionMode.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/HIDReport.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/Config.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/KeyEventProcessing.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/KeymapFrame.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/KeymapStorage.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/HIDTransport.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/ScanTiming.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/ReportQueue.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/LatencyTrace.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/LEDChain.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/KeymapProtocol.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/LedPixelBuffer.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/GPIORegisters.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../common/ScanIdle.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../common/StackGuard.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/StackGuardSeed.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/GPIOInit.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/UsbHid.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/PlatformConfig.swift"
-    "${CMAKE_CURRENT_SOURCE_DIR}/KeymapStoreFlash.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/FlashBackend.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/FlashKeymapStore.swift"
 )
 
 set(PLATFORM_C_SRCS
@@ -230,13 +181,24 @@ else()
     # stubs (see SMK_ENABLE_BLE swiftc -D below).
     list(APPEND SHARED_SWIFT_SRCS "${CMAKE_CURRENT_SOURCE_DIR}/BleHidPicoW.swift")
     # The shared HID-over-GATT logic references BTstack symbols
-    # unconditionally (its @_cdecl entry points are link roots), so it is
+    # unconditionally (its @c entry points are link roots), so it is
     # only in the source list for the boards that actually link BTstack —
     # BleHidPicoW.swift's #else branch supplies the plain-Pico stubs.
     if(PICO_BOARD STREQUAL "pico_w" OR PICO_BOARD STREQUAL "pico2_w")
         list(APPEND SHARED_SWIFT_SRCS "${CMAKE_CURRENT_SOURCE_DIR}/../common/BleHidGatt.swift")
     endif()
 endif()
+
+# swift-mmio: its MMIO sources compile flat into the smk_rp2040 module and
+# its @Register macros run from a shared, cached host plugin — see
+# cmake/SwiftMMIO.cmake. The helper returns plain list items for the
+# add_custom_command ports; here they are joined into the single SHELL:
+# string in target_compile_options below, so CMake can't de-duplicate the
+# repeated -I / -Xcc tokens.
+include(${CMAKE_CURRENT_LIST_DIR}/../../cmake/SwiftMMIO.cmake)
+set(smk_mmio_flags "")
+smk_add_swift_mmio(SHARED_SWIFT_SRCS smk_mmio_flags)
+list(JOIN smk_mmio_flags " " _smk_mmio_flags)
 
 # ---------------------------------------------------------------------------
 # Executable target
@@ -246,6 +208,13 @@ add_executable(smk_rp2040 ${SHARED_SWIFT_SRCS} ${PLATFORM_C_SRCS})
 # pico-sdk provides C/C++ main by default; our main() is in platform_glue.c.
 # Linker language must be CXX (pico-sdk requirement for Swift targets).
 set_target_properties(smk_rp2040 PROPERTIES LINKER_LANGUAGE CXX)
+
+# Size: newlib-nano on compile (C sees nano's newlib.h) and link. The Swift ClangImporter include
+# lines below are separate and never see struct _reent. kb_log only prints %s; pico-sdk's panic()
+# still reaches vprintf, so printf stays but loses its float/exponent paths.
+target_compile_options(smk_rp2040 PRIVATE "$<$<COMPILE_LANGUAGE:C,CXX,ASM>:--specs=nano.specs>")
+target_link_options(smk_rp2040 PRIVATE --specs=nano.specs)
+target_compile_definitions(smk_rp2040 PRIVATE PICO_PRINTF_SUPPORT_FLOAT=0 PICO_PRINTF_SUPPORT_EXPONENTIAL=0)
 
 # ---------------------------------------------------------------------------
 # pico-sdk standard settings
@@ -309,6 +278,13 @@ if((PICO_BOARD STREQUAL "pico_w" OR PICO_BOARD STREQUAL "pico2_w") AND NOT SMK_I
         pico_cyw43_arch_none      # CYW43 driver (no lwIP/network)
         pico_btstack_base
         pico_btstack_ble
+        # BTstack's CYW43 HCI transport + pico-sdk's btstack_cyw43_init(),
+        # which cyw43_arch_init() calls (CYW43_ENABLE_BLUETOOTH=1 comes with
+        # this library). That init also installs the bond TLV over
+        # pico_btstack_flash_bank (see the bank-placement block below).
+        # Without it cyw43_arch_init() never called hci_init(), so BTstack
+        # had no transport at all on these two boards.
+        pico_btstack_cyw43
     )
 
     # Expose the generated smk_hid.h to BleHidPicoW.swift's
@@ -335,7 +311,18 @@ elseif(SMK_IS_KBD_RP2040)
         pico_async_context_poll   # plain polling async_context — nothing here is IRQ-driven
         hardware_uart              # CYW43439 HCI link (GPIO20/21, +CTS/RTS on 22/23)
         hardware_pio                # SK6812MINI-E chain driver
+        pico_btstack_flash_bank     # hal_flash_bank_t for the bond TLV (BleHidKbdUart.swift)
     )
+
+    # This board's own transport never goes through btstack_cyw43_init(), so
+    # it sets up the TLV itself: platform/smk_bond_tlv.c ->
+    # ports/common/smk_btstack_tlv.c. No Swift bank-erase helper exists here
+    # (pico-sdk's bank erases through flash_safe_execute at runtime).
+    target_sources(smk_rp2040 PRIVATE
+        platform/smk_bond_tlv.c
+        ../common/smk_btstack_tlv.c
+    )
+    target_compile_definitions(smk_rp2040 PRIVATE SMK_BOND_NO_SPARE_ERASE)
 
     # btstack_chipset_bcm.c isn't exposed as its own pico_btstack library
     # target, so it's added directly here as a source file. Same story for
@@ -376,6 +363,31 @@ elseif(SMK_IS_KBD_RP2040)
     )
 else()
     message(STATUS "Building for plain Pico — USB HID only, BLE stubs active")
+endif()
+
+# BLE bond persistence flash layout (all three BLE boards, which use
+# pico-sdk's pico_btstack_flash_bank). Two 4 KB banks, directly below the
+# keymap sector (FlashBackend.swift, platform/smk_flash_layout.h):
+#   RP2040 family: bank 0 = flash size - 12 KB, bank 1 = - 8 KB, keymap = - 4 KB.
+#   pico2_w (RP2350, A2 supported): bank 0 = flash size - 16 KB, bank 1 = - 12 KB,
+#   keymap = - 8 KB, the last sector left alone for erratum RP2350-E10 (an A2
+#   bootrom erases it when a UF2 with the --abs-block workaround is dragged on).
+# pico-sdk's default (size - 8 KB, or size - 12 KB only on RP2350 A2) would
+# overlap the keymap sector. platform/smk_bond_tlv.c _Static_asserts that the
+# banks end exactly where the keymap sector begins.
+if(PICO_BOARD STREQUAL "pico2_w")
+    set(SMK_BOND_OFFSET_FROM_END 16384)
+else()
+    set(SMK_BOND_OFFSET_FROM_END 12288)
+endif()
+if(SMK_IS_KBD_RP2040 OR PICO_BOARD STREQUAL "pico_w" OR PICO_BOARD STREQUAL "pico2_w")
+    target_compile_definitions(smk_rp2040 PRIVATE
+        PICO_FLASH_BANK_TOTAL_SIZE=8192
+        "PICO_FLASH_BANK_STORAGE_OFFSET=(PICO_FLASH_SIZE_BYTES-${SMK_BOND_OFFSET_FROM_END})"
+    )
+    if(NOT SMK_IS_KBD_RP2040)
+        target_sources(smk_rp2040 PRIVATE platform/smk_bond_tlv.c)
+    endif()
 endif()
 
 # ---------------------------------------------------------------------------
@@ -456,6 +468,32 @@ endforeach()
 # definitely sees them too, regardless of how CMake's native Swift-language
 # support maps COMPILE_DEFINITIONS for a mixed C/Swift target.
 set(_smk_swift_defs "-DSMK_TARGET_RP2040")
+if(SMK_IS_RP2350)
+    # StackGuardSeed.swift: the ROSC register block sits at a different address.
+    set(_smk_swift_defs "${_smk_swift_defs} -DSMK_IS_RP2350")
+endif()
+# Firmware self-timing (Sources/SMKCore/LatencyTrace.swift), compiled out unless
+# `cmake -DSMK_LATENCY_TRACE=ON`. The trace prints through kb_log (USB CDC here).
+option(SMK_LATENCY_TRACE "Compile in the scan latency trace" OFF)
+if(SMK_LATENCY_TRACE)
+    set(_smk_swift_defs "${_smk_swift_defs} -DSMK_LATENCY_TRACE")
+endif()
+
+# Eager-press debounce (2-sample press, 5-sample release, 5-sample lockout; tuned for the 1 ms
+# scan every ARM port runs) is the default. `-DSMK_EAGER_DEBOUNCE=OFF` falls back to the
+# symmetric 5-sample policy at the same 1 ms scan (5 ms to register a press), for a first real
+# matrix that ghosts or double-presses. See CLAUDE.md "Debounce fallback".
+option(SMK_EAGER_DEBOUNCE "Eager-press debounce (OFF = symmetric 5-sample)" ON)
+if(NOT SMK_EAGER_DEBOUNCE)
+    set(_smk_swift_defs "${_smk_swift_defs} -DSMK_SYMMETRIC_DEBOUNCE")
+endif()
+# Request 7.5-15 ms / latency 4 BLE connection parameters after connect (mirrors the ESP32-C6
+# CONFIG_SMK_BLE_FAST_CONN_PARAMS). Default OFF: the host keeps its own parameters; the granted
+# ones are logged either way.
+option(SMK_BLE_FAST_CONN_PARAMS "Request fast BLE connection parameters after connect" OFF)
+if(SMK_BLE_FAST_CONN_PARAMS)
+    set(_smk_swift_defs "${_smk_swift_defs} -DSMK_BLE_FAST_CONN_PARAMS")
+endif()
 if(SMK_IS_KBD_RP2040)
     set(_smk_swift_defs "${_smk_swift_defs} -DSMK_BOARD_KBD_RP2040 -DSMK_RGB_AVAILABLE")
 endif()
@@ -506,5 +544,6 @@ target_compile_options(smk_rp2040 PRIVATE
         ${_smk_swift_defs}
         ${_compile_defs}
         ${_implicit_incs}
+        ${_smk_mmio_flags}
     >"
 )

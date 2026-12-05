@@ -1,0 +1,8 @@
+# need: 1
+# expect: FAIL
+# hand-written RISC-V: no loop. A backward j lands on a shared ret block.
+42000400:	beqz	a0,42000408 <f+0x8>
+42000402:	li	a0,1
+42000404:	ret
+42000406:	li	a0,2
+42000408:	j	42000404 <f+0x4>

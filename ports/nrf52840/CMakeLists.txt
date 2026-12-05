@@ -64,7 +64,13 @@ project(smk_nrf52840 C ASM)
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_COMPILER arm-none-eabi-gcc)
 set(CMAKE_ASM_COMPILER arm-none-eabi-gcc)
-set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -T${NRF52840_LINKER_SCRIPT} -L${NRF5_MDK}")
+set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -T${CMAKE_CURRENT_SOURCE_DIR}/linker/data_rel_ro_flash.ld -T${NRF52840_LINKER_SCRIPT} -L${NRF5_MDK}")
+# nrf52840dk: the SDK script's MEMORY is not edited, so the storage symbols (bond banks, keymap)
+# and the ASSERT that code stays clear of them come from an extra script. feather_nrf52840 carries
+# its own in feather_nrf52840.ld (it has its own MEMORY).
+if(SMK_TARGET_BOARD STREQUAL "nrf52840dk")
+    set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -T${CMAKE_CURRENT_SOURCE_DIR}/linker/storage_nrf52840dk.ld")
+endif()
 
 set(C_ASM_FLAGS
     -mcpu=cortex-m4
@@ -88,66 +94,51 @@ set(C_ASM_FLAGS
     -D__STARTUP_CLEAR_BSS
 )
 add_compile_options(${C_ASM_FLAGS})
-add_link_options(${C_ASM_FLAGS} -nostartfiles -Wl,--gc-sections)
+# Size: vendored C (TinyUSB, BTstack, SDK glue) used to build at CMake's default -O0 with one
+# section per object file, so --gc-sections could only drop whole files. C/ASM only: Swift is
+# compiled by its own custom command with its own flags.
+add_compile_options("$<$<COMPILE_LANGUAGE:C,ASM>:-Os;-ffunction-sections;-fdata-sections>")
+# newlib-nano: smaller printf/malloc/reent. Compile and link both, so C sees nano's newlib.h.
+# (No %f/%lld in newlib printf; nothing on these ports uses either.)
+add_compile_options("$<$<COMPILE_LANGUAGE:C,ASM>:--specs=nano.specs>")
+add_link_options(${C_ASM_FLAGS} --specs=nano.specs -nostartfiles -Wl,--gc-sections)
 
 # ---------------------------------------------------------------------------
-# Swift toolchain discovery — same real-stdlib-typecheck probe pattern as
-# ports/rp2040/CMakeLists.txt (see that file's comment for why
-# -print-target-info alone isn't trustworthy). armv7em-none-none-eabi has a
-# real stdlib on every currently-installed toolchain (verified during this
-# port's feasibility spike, docs/superpowers/specs/2026-08-09-nrf52840-support-design.md),
-# so no board-keyed probe-target branching is needed here, unlike RP2040's
-# armv6m/armv8m.main split.
+# Swift toolchain discovery — shared finder, see cmake/FindEmbeddedSwiftc.cmake
+# (requires Swift >= 6.4 with a real Embedded stdlib for the target triple).
 # ---------------------------------------------------------------------------
 set(SMK_SWIFT_TARGET "armv7em-none-none-eabi")
+include(${CMAKE_CURRENT_LIST_DIR}/../../cmake/FindEmbeddedSwiftc.cmake)
+smk_find_embedded_swiftc(${SMK_SWIFT_TARGET})
 
-if(NOT SWIFTC_PATH OR NOT EXISTS "${SWIFTC_PATH}")
-    if(DEFINED ENV{SWIFTC_PATH} AND EXISTS "$ENV{SWIFTC_PATH}")
-        set(SWIFTC_PATH "$ENV{SWIFTC_PATH}" CACHE PATH "Path to swiftc")
-    endif()
+# Firmware self-timing (Sources/SMKCore/LatencyTrace.swift): scan-period and
+# press-to-send statistics. Off by default; compiled out entirely when off.
+# Enable with `cmake -DSMK_LATENCY_TRACE=ON`. Output goes through kb_log, which is
+# a real sink on the RP2040 family (USB CDC) and SAMD21 (UART debug), but a no-op
+# stub on nRF52840 / STM32F4 / STM32WB: there, read the `smkLatencyStats` global
+# with a debugger/SWD memory read (`nm` for its address).
+option(SMK_LATENCY_TRACE "Compile in the scan latency trace" OFF)
+set(SMK_LATENCY_TRACE_DEF "")
+if(SMK_LATENCY_TRACE)
+    set(SMK_LATENCY_TRACE_DEF "-DSMK_LATENCY_TRACE")
 endif()
 
-if(NOT SWIFTC_PATH OR NOT EXISTS "${SWIFTC_PATH}")
-    set(_tc_dirs
-        "$ENV{HOME}/Library/Developer/Toolchains"
-        "/Library/Developer/Toolchains"
-    )
-    set(_smk_probe_src "${CMAKE_BINARY_DIR}/_smk_toolchain_probe.swift")
-    file(WRITE "${_smk_probe_src}" "public func _smkToolchainProbe() {}\n")
-    foreach(_dir ${_tc_dirs})
-        file(GLOB _tcs "${_dir}/*.xctoolchain")
-        foreach(_tc ${_tcs})
-            set(_sc "${_tc}/usr/bin/swiftc")
-            if(EXISTS "${_sc}")
-                execute_process(
-                    COMMAND "${_sc}" -target ${SMK_SWIFT_TARGET}
-                            -enable-experimental-feature Embedded
-                            -parse-as-library
-                            -typecheck
-                            "${_smk_probe_src}"
-                    RESULT_VARIABLE _stdlib_ok OUTPUT_QUIET ERROR_QUIET
-                )
-                if(_stdlib_ok EQUAL 0)
-                    set(SWIFTC_PATH "${_sc}" CACHE PATH "Path to swiftc")
-                    break()
-                endif()
-            endif()
-        endforeach()
-        if(SWIFTC_PATH)
-            break()
-        endif()
-    endforeach()
+# Eager-press debounce (2-sample press, 5-sample release, 5-sample lockout; tuned for the 1 ms
+# scan every ARM port runs) is the default. `-DSMK_EAGER_DEBOUNCE=OFF` falls back to the
+# symmetric 5-sample policy at the same 1 ms scan (5 ms to register a press), for a first real
+# matrix that ghosts or double-presses. See CLAUDE.md "Debounce fallback".
+option(SMK_EAGER_DEBOUNCE "Eager-press debounce (OFF = symmetric 5-sample)" ON)
+set(SMK_OPTION_DEFS "")
+if(NOT SMK_EAGER_DEBOUNCE)
+    list(APPEND SMK_OPTION_DEFS "-DSMK_SYMMETRIC_DEBOUNCE")
 endif()
-
-if(NOT SWIFTC_PATH OR NOT EXISTS "${SWIFTC_PATH}")
-    message(FATAL_ERROR
-        "Swift compiler (swiftc) supporting ${SMK_SWIFT_TARGET} Embedded (with a "
-        "real stdlib for it) not found.\n"
-        "Set SWIFTC_PATH to the path of a compatible swiftc, e.g.:\n"
-        "  cmake -DSWIFTC_PATH=~/Library/Developer/Toolchains/"
-        "<toolchain>.xctoolchain/usr/bin/swiftc ...")
+# Request 7.5-15 ms / latency 4 BLE connection parameters after connect (mirrors the ESP32-C6
+# CONFIG_SMK_BLE_FAST_CONN_PARAMS). Default OFF: the host keeps its own parameters; the granted
+# ones are logged either way.
+option(SMK_BLE_FAST_CONN_PARAMS "Request fast BLE connection parameters after connect" OFF)
+if(SMK_BLE_FAST_CONN_PARAMS)
+    list(APPEND SMK_OPTION_DEFS "-DSMK_BLE_FAST_CONN_PARAMS")
 endif()
-message(STATUS "Using Swift compiler: ${SWIFTC_PATH}")
 
 # ---------------------------------------------------------------------------
 # Full shared application layer: Sources/smk (Main.swift's scan loop/config
@@ -162,9 +153,14 @@ set(swift_srcs
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/smk/Main.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/smk/KeyMatrix.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/GPIORegisters.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../common/ScanIdle.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../common/SysTickClock.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../common/StackGuard.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/StackGuardSeed.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/GPIOInit.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/Modifier.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/Debounce.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/KeyBitset.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/ConnectionMode.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/HIDReport.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/Config.swift"
@@ -178,10 +174,19 @@ set(swift_srcs
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/KeyEventProcessing.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/KeymapFrame.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/LedPixelBuffer.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/KeymapStorage.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/HIDTransport.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/ScanTiming.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/ReportQueue.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/LatencyTrace.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/LEDChain.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/KeymapProtocol.swift"
+    # Flash-backed keymap store (and, on the dk, bonds): the shared logic plus this port's NVMC backend.
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/FlashKeymapStore.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/NvmcWorkPlan.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/FlashBackend.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/UsbHid.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/MpslGlue.swift"
-    "${CMAKE_CURRENT_SOURCE_DIR}/KeymapStoreStub.swift"
     # Shared BTstack HID-over-GATT logic (GATT/SM/adv setup, packet handler,
     # send_keyboard_report) + this port's SDC transport bring-up
     # (BleHidSdc.swift) — platform/ble_hid_sdc.c keeps only the
@@ -189,6 +194,14 @@ set(swift_srcs
     "${CMAKE_CURRENT_SOURCE_DIR}/../common/BleHidGatt.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/BleHidSdc.swift"
 )
+# nrf52840dk only: MPSL-timeslot flash ops and persistent bonds. feather_nrf52840 has no BLE and
+# never starts MPSL, so none of this (nor any BTstack or mpsl_timeslot_* symbol) may be linked there.
+if(SMK_TARGET_BOARD STREQUAL "nrf52840dk")
+    list(APPEND swift_srcs
+        "${CMAKE_CURRENT_SOURCE_DIR}/FlashSync.swift"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../common/BtstackFlashBank.swift"
+    )
+endif()
 
 # swiftc's bundled ClangImporter (used both to precompile BridgingHeader.h
 # and to satisfy its `#include <string.h>`/`<stdlib.h>` etc.) has no idea
@@ -222,6 +235,13 @@ if(NOT NRF52840_GCC_XCC_INCLUDES)
     message(FATAL_ERROR "Failed to determine arm-none-eabi-gcc's system include search path (needed by swiftc's ClangImporter for BridgingHeader.h). Command output:\n${_nrf52840_gcc_include_dump}")
 endif()
 
+# swift-mmio: its MMIO sources compile flat into this one swiftc invocation
+# and its @Register macros run from a shared, cached host plugin — see
+# cmake/SwiftMMIO.cmake.
+include(${CMAKE_CURRENT_LIST_DIR}/../../cmake/SwiftMMIO.cmake)
+set(smk_mmio_flags "")
+smk_add_swift_mmio(swift_srcs smk_mmio_flags)
+
 set(swift_obj "${CMAKE_CURRENT_BINARY_DIR}/smk_swift.o")
 add_custom_command(
     OUTPUT "${swift_obj}"
@@ -233,6 +253,8 @@ add_custom_command(
             -enable-experimental-feature Extern
             -parse-as-library
             -DSMK_TARGET_NRF52840
+            ${SMK_LATENCY_TRACE_DEF}
+            ${SMK_OPTION_DEFS}
             -D${NRF52840_BOARD_DEFINE}
             -import-objc-header "${CMAKE_CURRENT_SOURCE_DIR}/BridgingHeader.h"
             -wmo
@@ -243,6 +265,7 @@ add_custom_command(
             -Xcc -mcpu=cortex-m4
             -Xcc -mthumb
             ${NRF52840_GCC_XCC_INCLUDES}
+            ${smk_mmio_flags}
             -emit-object
             -o "${swift_obj}"
             ${swift_srcs}
@@ -260,6 +283,10 @@ set(c_srcs
     # shared BleHidGatt.swift's @_extern binding — see that file's comment.
     ../common/smk_hid_gatt_data.c
 )
+if(SMK_TARGET_BOARD STREQUAL "nrf52840dk")
+    # BTstack TLV glue for persistent bonds (C on purpose: config-dependent struct layout).
+    list(APPEND c_srcs ../common/smk_btstack_tlv.c)
+endif()
 
 add_executable(smk_nrf52840
     "${NRF5_MDK}/gcc_startup_nrf52840.S"
@@ -402,7 +429,8 @@ target_sources(smk_nrf52840 PRIVATE
     "${BTSTACK_PATH}/src/ble/att_db.c"
     "${BTSTACK_PATH}/src/ble/att_dispatch.c"
     "${BTSTACK_PATH}/src/ble/att_server.c"
-    "${BTSTACK_PATH}/src/ble/le_device_db_memory.c"
+    "${BTSTACK_PATH}/src/ble/le_device_db_tlv.c"
+    "${BTSTACK_PATH}/platform/embedded/btstack_tlv_flash_bank.c"
     "${BTSTACK_PATH}/src/ble/sm.c"
     "${BTSTACK_PATH}/src/ble/gatt-service/hids_device.c"
     "${BTSTACK_PATH}/src/ble/gatt-service/battery_service_server.c"
@@ -411,7 +439,7 @@ target_sources(smk_nrf52840 PRIVATE
     # Critical #2 fix-round finding: hci.c requires a real run loop
     # (btstack_run_loop_init()) before hci_init(), and something has to
     # pump it every tick — this is BTstack's own generic "embedded" run
-    # loop, driven from platform_glue.c's vTaskDelay via
+    # loop, driven from platform_glue.c's smk_platform_poll via
     # btstack_run_loop_embedded_execute_once(). See ble_hid_sdc.c's own
     # comment (next to its hal_time_ms()/hal_cpu_* implementations, which
     # this file requires) for the full story.

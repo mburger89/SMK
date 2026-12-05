@@ -45,69 +45,49 @@ set(C_ASM_FLAGS
     -DHSE_VALUE=25000000U
 )
 add_compile_options(${C_ASM_FLAGS})
+# Size: vendored C (TinyUSB, BTstack, SDK glue) used to build at CMake's default -O0 with one
+# section per object file, so --gc-sections could only drop whole files. C/ASM only: Swift is
+# compiled by its own custom command with its own flags.
+add_compile_options("$<$<COMPILE_LANGUAGE:C,ASM>:-Os;-ffunction-sections;-fdata-sections>")
+# newlib-nano: smaller printf/malloc/reent. Compile and link both, so C sees nano's newlib.h.
+# (No %f/%lld in newlib printf; nothing on these ports uses either.)
+add_compile_options("$<$<COMPILE_LANGUAGE:C,ASM>:--specs=nano.specs>")
 # --specs=nosys.specs: newlib's always-fails syscall stubs (_exit/_sbrk/
 # _write/_read/_close/_lseek/_kill/_getpid/_fstat/_isatty). Needed once any
 # libc object pulls in __libc_init_array's transitive dependents — found via
 # a real link error during Task 1 (posix_memalign/_init still need their own
 # stubs, see platform_glue.c, since neither is part of nosys's syscall set).
-add_link_options(${C_ASM_FLAGS} --specs=nosys.specs -nostartfiles -Wl,--gc-sections)
+add_link_options(${C_ASM_FLAGS} --specs=nano.specs --specs=nosys.specs -nostartfiles -Wl,--gc-sections)
 
 # ---------------------------------------------------------------------------
-# Swift toolchain discovery — same real-stdlib-typecheck probe pattern as
-# ports/rp2040/CMakeLists.txt and ports/nrf52840/CMakeLists.txt. armv7em-none-none-eabi
-# has a real stdlib on every currently-installed toolchain (re-verified
-# during this port's planning, docs/superpowers/specs/2026-08-10-stm32f4-support-design.md),
-# so no board-keyed probe-target branching is needed here.
+# Swift toolchain discovery — shared finder, see cmake/FindEmbeddedSwiftc.cmake
+# (requires Swift >= 6.4 with a real Embedded stdlib for the target triple).
 # ---------------------------------------------------------------------------
 set(SMK_SWIFT_TARGET "armv7em-none-none-eabi")
+include(${CMAKE_CURRENT_LIST_DIR}/../../cmake/FindEmbeddedSwiftc.cmake)
+smk_find_embedded_swiftc(${SMK_SWIFT_TARGET})
 
-if(NOT SWIFTC_PATH OR NOT EXISTS "${SWIFTC_PATH}")
-    if(DEFINED ENV{SWIFTC_PATH} AND EXISTS "$ENV{SWIFTC_PATH}")
-        set(SWIFTC_PATH "$ENV{SWIFTC_PATH}" CACHE PATH "Path to swiftc")
-    endif()
+# Firmware self-timing (Sources/SMKCore/LatencyTrace.swift): scan-period and
+# press-to-send statistics. Off by default; compiled out entirely when off.
+# Enable with `cmake -DSMK_LATENCY_TRACE=ON`. Output goes through kb_log, which is
+# a real sink on the RP2040 family (USB CDC) and SAMD21 (UART debug), but a no-op
+# stub on nRF52840 / STM32F4 / STM32WB: there, read the `smkLatencyStats` global
+# with a debugger/SWD memory read (`nm` for its address).
+option(SMK_LATENCY_TRACE "Compile in the scan latency trace" OFF)
+set(SMK_LATENCY_TRACE_DEF "")
+if(SMK_LATENCY_TRACE)
+    set(SMK_LATENCY_TRACE_DEF "-DSMK_LATENCY_TRACE")
 endif()
 
-if(NOT SWIFTC_PATH OR NOT EXISTS "${SWIFTC_PATH}")
-    set(_tc_dirs
-        "$ENV{HOME}/Library/Developer/Toolchains"
-        "/Library/Developer/Toolchains"
-    )
-    set(_smk_probe_src "${CMAKE_BINARY_DIR}/_smk_toolchain_probe.swift")
-    file(WRITE "${_smk_probe_src}" "public func _smkToolchainProbe() {}\n")
-    foreach(_dir ${_tc_dirs})
-        file(GLOB _tcs "${_dir}/*.xctoolchain")
-        foreach(_tc ${_tcs})
-            set(_sc "${_tc}/usr/bin/swiftc")
-            if(EXISTS "${_sc}")
-                execute_process(
-                    COMMAND "${_sc}" -target ${SMK_SWIFT_TARGET}
-                            -enable-experimental-feature Embedded
-                            -parse-as-library
-                            -typecheck
-                            "${_smk_probe_src}"
-                    RESULT_VARIABLE _stdlib_ok OUTPUT_QUIET ERROR_QUIET
-                )
-                if(_stdlib_ok EQUAL 0)
-                    set(SWIFTC_PATH "${_sc}" CACHE PATH "Path to swiftc")
-                    break()
-                endif()
-            endif()
-        endforeach()
-        if(SWIFTC_PATH)
-            break()
-        endif()
-    endforeach()
+# Eager-press debounce (2-sample press, 5-sample release, 5-sample lockout; tuned for the 1 ms
+# scan every ARM port runs) is the default. `-DSMK_EAGER_DEBOUNCE=OFF` falls back to the
+# symmetric 5-sample policy at the same 1 ms scan (5 ms to register a press), for a first real
+# matrix that ghosts or double-presses. See CLAUDE.md "Debounce fallback".
+option(SMK_EAGER_DEBOUNCE "Eager-press debounce (OFF = symmetric 5-sample)" ON)
+set(SMK_OPTION_DEFS "")
+if(NOT SMK_EAGER_DEBOUNCE)
+    list(APPEND SMK_OPTION_DEFS "-DSMK_SYMMETRIC_DEBOUNCE")
 endif()
-
-if(NOT SWIFTC_PATH OR NOT EXISTS "${SWIFTC_PATH}")
-    message(FATAL_ERROR
-        "Swift compiler (swiftc) supporting ${SMK_SWIFT_TARGET} Embedded (with a "
-        "real stdlib for it) not found.\n"
-        "Set SWIFTC_PATH to the path of a compatible swiftc, e.g.:\n"
-        "  cmake -DSWIFTC_PATH=~/Library/Developer/Toolchains/"
-        "<toolchain>.xctoolchain/usr/bin/swiftc ...")
-endif()
-message(STATUS "Using Swift compiler: ${SWIFTC_PATH}")
 
 # swiftc's bundled ClangImporter has no idea where arm-none-eabi-gcc's own
 # newlib headers live. Same fix ports/nrf52840/CMakeLists.txt already needed
@@ -145,11 +125,16 @@ set(swift_srcs
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/smk/KeyMatrix.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/ClockInit.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/GPIORegisters.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../common/ScanIdle.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../common/SysTickClock.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../common/StackGuard.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/StackGuardSeed.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/GPIOInit.swift"
-    "${CMAKE_CURRENT_SOURCE_DIR}/KeymapStoreStub.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/FlashBackend.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/UsbHid.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/Modifier.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/Debounce.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/KeyBitset.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/ConnectionMode.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/HIDReport.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/Config.swift"
@@ -162,8 +147,22 @@ set(swift_srcs
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/HIDReportMap.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/KeyEventProcessing.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/KeymapFrame.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/KeymapStorage.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/FlashKeymapStore.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/HIDTransport.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/ScanTiming.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/ReportQueue.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/LatencyTrace.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/LEDChain.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/KeymapProtocol.swift"
 )
+
+# swift-mmio: its MMIO sources compile flat into this one swiftc invocation
+# and its @Register macros run from a shared, cached host plugin — see
+# cmake/SwiftMMIO.cmake.
+include(${CMAKE_CURRENT_LIST_DIR}/../../cmake/SwiftMMIO.cmake)
+set(smk_mmio_flags "")
+smk_add_swift_mmio(swift_srcs smk_mmio_flags)
 
 set(swift_obj "${CMAKE_CURRENT_BINARY_DIR}/smk_swift.o")
 add_custom_command(
@@ -176,6 +175,8 @@ add_custom_command(
             -enable-experimental-feature Extern
             -parse-as-library
             -DSMK_TARGET_STM32F4
+            ${SMK_LATENCY_TRACE_DEF}
+            ${SMK_OPTION_DEFS}
             -DSMK_BOARD_STM32F4_BLACKPILL
             -import-objc-header "${CMAKE_CURRENT_SOURCE_DIR}/BridgingHeader.h"
             -wmo
@@ -186,6 +187,7 @@ add_custom_command(
             -Xcc -mcpu=cortex-m4
             -Xcc -mthumb
             ${STM32F4_GCC_XCC_INCLUDES}
+            ${smk_mmio_flags}
             -emit-object
             -o "${swift_obj}"
             ${swift_srcs}
@@ -199,9 +201,6 @@ set(c_srcs
     # Shared across all TinyUSB/Embedded-Swift ports — see ports/common/
     ../common/usb_descriptors.c
     ../common/embedded_swift_glue.c
-    # smk_cpu_nop() — the opaque call ClockInit.swift's register-poll loops
-    # need so LLVM can't delete them. See that file's header comment.
-    platform/cortex_m_intrinsics.c
 )
 
 add_executable(smk_stm32f4
@@ -232,6 +231,6 @@ target_sources(smk_stm32f4 PRIVATE
 )
 
 add_custom_command(TARGET smk_stm32f4 POST_BUILD
-    COMMAND arm-none-eabi-objcopy -O binary $<TARGET_FILE:smk_stm32f4> smk_stm32f4.bin
+    COMMAND arm-none-eabi-objcopy -O binary --gap-fill 0xFF $<TARGET_FILE:smk_stm32f4> smk_stm32f4.bin
     COMMENT "Generating smk_stm32f4.bin"
 )

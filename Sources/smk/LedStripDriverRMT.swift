@@ -94,8 +94,8 @@ struct RmtTransmitConfig {
 //
 // ISR/IRAM note: encode/reset are called from the RMT ISR. This project's
 // sdkconfig has CONFIG_RMT_ENCODER_FUNC_IN_IRAM=y, so the C versions were
-// IRAM-placed; the Swift versions reproduce that with @_section(".iram1.*")
-// (SymbolLinkageMarkers, enabled in main/CMakeLists.txt), which the ESP-IDF
+// IRAM-placed; the Swift versions reproduce that with @section(".iram1.*")
+// (stable since Swift 6.3, no feature flag needed), which the ESP-IDF
 // linker fragment collects into IRAM like any IRAM_ATTR function.
 // CONFIG_RMT_ISR_IRAM_SAFE is NOT set, so this is the same
 // performance-placement (not flash-cache-off correctness) the C had.
@@ -151,7 +151,7 @@ private func subEncode(_ enc: UnsafeMutableRawPointer, _ channel: UnsafeMutableR
 // two-phase fall-through state machine: phase 0 streams the GRB payload
 // through the bytes encoder, phase 1 appends the SK6812 reset pulse via
 // the copy encoder, yielding whenever the RMT symbol memory fills.
-@_section(".iram1.smk_led_enc")
+@section(".iram1.smk_led_enc")
 private func ledStripEncodeCallback(_ encoder: UnsafeMutableRawPointer?, _ channel: UnsafeMutableRawPointer?, _ primaryData: UnsafeRawPointer?, _ dataSize: Int, _ retState: UnsafeMutablePointer<UInt32>?) -> Int {
     guard let retState else { return 0 }
     guard let bytesEnc = stripBytesEncoder, let copyEnc = stripCopyEncoder else {
@@ -190,7 +190,7 @@ private func ledStripEncodeCallback(_ encoder: UnsafeMutableRawPointer?, _ chann
     return encodedSymbols
 }
 
-@_section(".iram1.smk_led_enc_rst")
+@section(".iram1.smk_led_enc_rst")
 private func ledStripEncoderResetCallback(_ encoder: UnsafeMutableRawPointer?) -> Int32 {
     if let bytesEnc = stripBytesEncoder {
         _ = bytesEnc.assumingMemoryBound(to: RmtEncoderVtable.self).pointee.reset?(bytesEnc)
@@ -272,7 +272,7 @@ private let rmtClkSrcDefault: Int32 = 5
 
 private var ledChan: UnsafeMutableRawPointer? = nil
 private var ledEncoder: UnsafeMutableRawPointer? = nil
-private var pixels = [UInt8](repeating: 0, count: ledStripMaxLeds * 3)
+private var pixels = InlineArray<180, UInt8>(repeating: 0) // ledStripMaxLeds * 3
 private var numLeds = 0
 private var ready = false
 
@@ -300,13 +300,14 @@ func led_strip_driver_init(_ gpioNum: Int32, _ requestedNumLeds: Int32) {
 
 func led_strip_set_pixel(_ index: Int32, _ r: UInt8, _ g: UInt8, _ b: UInt8) {
     guard ready else { return }
-    smkLedStripSetPixel(&pixels, index: index, numLeds: numLeds, r: r, g: g, b: b)
+    var span = pixels.mutableSpan
+    smkLedStripSetPixel(&span, index: index, numLeds: numLeds, r: r, g: g, b: b)
 }
 
 func led_strip_refresh() {
     guard ready else { return }
     var txConfig = RmtTransmitConfig(loopCount: 0, flags: 0)
-    let sendResult = pixels.withUnsafeBufferPointer { buf in
+    let sendResult = pixels.span.withUnsafeBufferPointer { buf in
         withUnsafePointer(to: &txConfig) { cfg in
             rmt_transmit(ledChan, ledEncoder, buf.baseAddress!, numLeds * 3, UnsafeRawPointer(cfg))
         }
@@ -315,8 +316,8 @@ func led_strip_refresh() {
     // 100 here is milliseconds (rmt_tx_wait_all_done's real signature takes
     // a ms timeout directly) — this is the intended value, not an
     // accidental deviation from the deleted C original. That C code passed
-    // pdMS_TO_TICKS(100), which at this project's CONFIG_FREERTOS_HZ=100
-    // evaluated to 10 — a latent unit bug giving a 10ms timeout instead of
+    // pdMS_TO_TICKS(100), which at this project's former
+    // CONFIG_FREERTOS_HZ=100 evaluated to 10 — a latent unit bug giving a 10ms timeout instead of
     // the intended 100ms. This Swift port fixes it.
     _ = rmt_tx_wait_all_done(ledChan, 100)
 }
@@ -325,4 +326,22 @@ func led_strip_clear() {
     guard ready else { return }
     for i in 0..<(numLeds * 3) { pixels[i] = 0 }
     led_strip_refresh()
+}
+
+// LEDChain conformer over the free led_strip_* functions and the file-private
+// globals above (which stay as they are).
+struct RMTLEDChain: LEDChain {
+    var count: Int { Int(numLeds) }
+    mutating func setPixel(_ index: Int, r: UInt8, g: UInt8, b: UInt8) {
+        led_strip_set_pixel(Int32(index), r, g, b)
+    }
+    mutating func flush() { led_strip_refresh() }
+    mutating func clear() { led_strip_clear() }
+}
+
+// Neither driver's init reports failure (a failed init leaves `ready` false
+// and every later call is a no-op), so this never returns nil.
+func makeLEDChain(gpio: Int32, count: Int) -> (any LEDChain)? {
+    led_strip_driver_init(gpio, Int32(count))
+    return RMTLEDChain()
 }

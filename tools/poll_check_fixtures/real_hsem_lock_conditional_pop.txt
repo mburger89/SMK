@@ -1,0 +1,39 @@
+# need: 1
+# expect: PASS
+# real stm32wb smk_stm32wb_hsem_lock: loop exits through IT-conditional popcs and closes with a plain b.n
+ 80025ac:	push	{r3, r4, r5, r6, r7, lr}
+ 80025ae:	mov	r4, r1
+ 80025b0:	mov	r6, r0
+ 80025b2:	bl	80023d8 <smk_now_ms>
+ 80025b6:	cmp	r6, #0
+ 80025b8:	bmi.n	80025f4 <smk_stm32wb_hsem_lock+0x48>
+ 80025ba:	mov	r5, r0
+ 80025bc:	movs	r0, #0
+ 80025be:	cmp.w	r0, r6, lsr #30
+ 80025c2:	bne.n	80025f6 <smk_stm32wb_hsem_lock+0x4a>
+ 80025c4:	ldr	r0, [pc, #52]	@ (80025fc <smk_stm32wb_hsem_lock+0x50>)
+ 80025c6:	adds.w	r7, r0, r6, lsl #2
+ 80025ca:	cmp.w	r7, r6, lsl #2
+ 80025ce:	bcc.n	80025f8 <smk_stm32wb_hsem_lock+0x4c>
+ 80025d0:	cmp	r6, #31
+ 80025d2:	bhi.n	80025fa <smk_stm32wb_hsem_lock+0x4e>
+ 80025d4:	ldr	r6, [pc, #40]	@ (8002600 <smk_stm32wb_hsem_lock+0x54>)
+ 80025d6:	ldr	r0, [r7, #0]
+ 80025d8:	cmp	r0, r6
+ 80025da:	itt	eq
+ 80025dc:	moveq	r0, #1
+ 80025de:	popeq	{r3, r4, r5, r6, r7, pc}
+ 80025e0:	bl	800640e <smk_isb>
+ 80025e4:	bl	80023d8 <smk_now_ms>
+ 80025e8:	subs	r0, r0, r5
+ 80025ea:	cmp	r0, r4
+ 80025ec:	itt	cs
+ 80025ee:	movcs	r0, #0
+ 80025f0:	popcs	{r3, r4, r5, r6, r7, pc}
+ 80025f2:	b.n	80025d6 <smk_stm32wb_hsem_lock+0x2a>
+ 80025f4:	udf	#254	@ 0xfe
+ 80025f6:	udf	#254	@ 0xfe
+ 80025f8:	udf	#254	@ 0xfe
+ 80025fa:	udf	#254	@ 0xfe
+ 80025fc:	.word	0x58001480
+ 8002600:	.word	0x80000400

@@ -3,12 +3,12 @@
 // (this board has no radio, permanently — a XIAO M0 is USB-only). Mirrors
 // ports/stm32f4/platform/platform_glue.c.
 //
-// This is a build-only bring-up pass — kb_log and vTaskDelay are
-// placeholders, same status as the other ARM ports':
+// This is a build-only bring-up pass — kb_log is a
+// placeholder, same status as the other ARM ports':
 //   - kb_log: no-op. Real firmware could route this to a UART or SWO once
 //     one is selected during hardware bring-up.
-//   - vTaskDelay: busy-loop only. Real timing should come from SysTick once
-//     wired up — not done in this pass.
+//   - pacing is no longer here: smk_scan_idle in ports/common/ScanIdle.swift
+//     (SysTick clock), with smk_platform_poll below as its service pass.
 //
 // Unlike the STM32 ports, no `_init` stub is needed here: the vendored
 // startup_samd21.c ships with its `__libc_init_array()` call commented out
@@ -16,9 +16,13 @@
 // Embedded-Swift stdlib stubs come from the shared
 // ports/common/embedded_swift_glue.c.
 
+#include <errno.h>
 #include <stdint.h>
 
 extern void smk_clock_init(void); // DFLL48M bring-up (ports/samd21/ClockInit.swift)
+extern void smk_systick_start(void); // SysTick 1 ms clock (ports/common/SysTickClock.swift)
+extern uint32_t smk_stack_guard_seed(void); // Swift: ports/samd21/StackGuardSeed.swift
+extern uintptr_t __stack_chk_guard; // newlib-nano's .bss canary word (see ports/common/StackGuard.swift)
 extern void app_main_swift(void); // shared entry point (Sources/smk/Main.swift)
 extern void kb_usb_task(void);    // pumps TinyUSB (ports/samd21/UsbHid.swift)
 
@@ -130,15 +134,31 @@ void kb_log(const char *msg) {
     dbg_blink(1);
 }
 
-// --- Cooperative delay shim ----------------------------------------------
-// The shared scan loop calls vTaskDelay(1) once per tick. Placeholder
-// busy-loop only (no calibrated timer yet).
-void vTaskDelay(uint32_t ticks) {
+// --- Cooperative poll ------------------------------------------------------
+// Called once per scan by smk_scan_idle() (ports/common/ScanIdle.swift), which
+// then spins until the real 1 ms scan period (SysTick clock,
+// ports/common/SysTickClock.swift) has elapsed. This used to be vTaskDelay(),
+// an uncalibrated busy loop; pacing now lives in the Swift pacer. Only the
+// cooperative service calls remain here.
+void smk_platform_poll(void) {
     kb_usb_task();
-    if (ticks == 0) ticks = 1;
-    for (volatile uint32_t i = 0; i < ticks * 30000u; i++) {
-        __asm__ volatile("nop");
+}
+
+// --- Heap -------------------------------------------------------------------
+// newlib's malloc grows the heap through _sbrk. libnosys's version starts at
+// `end` with no upper bound; this one uses the region above the stack that the
+// linker script exports and fails (ENOMEM) instead of running off the end of RAM.
+extern char __smk_heap_start[], __smk_heap_end[];
+void *_sbrk(int incr) {
+    static char *brk = 0;
+    if (brk == 0) brk = __smk_heap_start;
+    if (incr < 0 || incr > (__smk_heap_end - brk)) {
+        errno = ENOMEM;
+        return (void *)-1;
     }
+    char *prev = brk;
+    brk += incr;
+    return prev;
 }
 
 // --- Connection-mode config ------------------------------------------------
@@ -147,17 +167,6 @@ void vTaskDelay(uint32_t ticks) {
 int smk_has_wired_bridge(void) { return 1; }
 int smk_default_mode_is_wired(void) { return 1; }
 
-// --- BLE HID stubs (permanently out of scope — no radio on a XIAO M0) ------
-// Sources/smk/Main.swift calls these unconditionally regardless of board.
-void init_ble_hid(void) {
-    // Stub — this chip has no radio.
-}
-
-void send_keyboard_report(uint8_t modifier, uint8_t *keycodes) {
-    (void)modifier;
-    (void)keycodes;
-}
-
 // --- Entry point -----------------------------------------------------------
 extern int smk_debug_probe(void); // TEMPORARY (UsbHid.swift)
 
@@ -165,6 +174,11 @@ int main(void) {
     dbg_led_init();
     dbg_blink(1);     // TEMPORARY: reached main()
     smk_clock_init(); // DFLL48M/GCLK0 bring-up before anything else
+    // Seed the stack-protector canary. The Swift entropy reader is an ordinary
+    // call that has returned before the store, so no protected frame is live
+    // across the write; this main() is plain C (no -fstack-protector).
+    __stack_chk_guard = (uintptr_t)smk_stack_guard_seed();
+    smk_systick_start(); // real clock for the scan pacer; needs the 48 MHz clock
     dbg_cycles_per_unit = 150000u * 48u; // clock is 48x faster now
     dbg_blink(2);     // TEMPORARY: clock init survived
     uart_debug_init(); // needs GCLK0 at 48MHz, so only after smk_clock_init()

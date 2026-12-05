@@ -86,6 +86,13 @@ func hids_device_register_packet_handler(_ handler: @convention(c) (UInt8, UInt1
 @_extern(c, "hci_power_control")
 func hci_power_control(_ mode: UInt8) -> Int32
 
+// gap.h: int gap_request_connection_parameter_update(hci_con_handle_t,
+// uint16_t conn_interval_min, uint16_t conn_interval_max, uint16_t
+// conn_latency, uint16_t supervision_timeout) — verified at gap.h:1002 of the
+// pinned BTstack checkout; hci_con_handle_t is uint16_t.
+@_extern(c, "gap_request_connection_parameter_update")
+func gap_request_connection_parameter_update(_ conHandle: UInt16, _ intervalMin: UInt16, _ intervalMax: UInt16, _ latency: UInt16, _ timeout: UInt16) -> Int32
+
 // hids_device_send_input_report / hids_device_request_can_send_now_event
 // both return uint8_t (a status code) per hids_device.h; discarded below,
 // matching every one of the four former copies.
@@ -174,13 +181,32 @@ private var smEventCallbackRegistration = BtstackPacketCallbackRegistration()
 private let battery: UInt8 = 100
 private var conHandle: UInt16 = hciConHandleInvalid
 private var protocolMode: UInt8 = 1
-private var pendingReport = [UInt8](repeating: 0, count: 8)
-private var reportDirty = false
+// Reports waiting for a connection event. BTstack delivers at most one
+// input report per CAN_SEND_NOW, and at a 7.5-15 ms connection interval two
+// reports inside one interval used to collapse into the later one, so a short
+// tap (macro key hold) could vanish. A small FIFO keeps every transition.
+private var reportQueue = ReportQueue()
 
 private func sendPending() {
-    guard conHandle != hciConHandleInvalid else { return }
-    reportDirty = false
-    pendingReport.withUnsafeBufferPointer { _ = hids_device_send_input_report(conHandle, $0.baseAddress!, 8) }
+    guard conHandle != hciConHandleInvalid, let r = reportQueue.pop() else { return }
+    var buf = InlineArray<8, UInt8>(repeating: 0)
+    buf[0] = r.modifier
+    // buf[1] stays 0 (reserved byte).
+    for i in 0..<6 { buf[2 + i] = r.keys[i] }
+    buf.span.withUnsafeBufferPointer { _ = hids_device_send_input_report(conHandle, $0.baseAddress!, 8) }
+    if !reportQueue.isEmpty { _ = hids_device_request_can_send_now_event(conHandle) }
+}
+
+// Logs the negotiated parameters ("BLE conn: itvl=7.50 ms lat=4") -- what the
+// host actually granted, which is what the latency hardware checks read.
+private func logBleConn(interval: UInt16, latency: UInt16) {
+    var line = InlineArray<48, UInt8>(repeating: 0)
+    _ = formatBleConnLine(interval: interval, latency: latency, into: &line)
+    line.span.withUnsafeBufferPointer { kb_log(UnsafeRawPointer($0.baseAddress!).assumingMemoryBound(to: CChar.self)) }
+}
+
+private func le16(_ p: UnsafePointer<UInt8>, _ i: Int) -> UInt16 {
+    UInt16(p[i]) | (UInt16(p[i + 1]) << 8)
 }
 
 // hci_event_packet_get_type / hci_event_hids_meta_get_subevent_code /
@@ -205,21 +231,43 @@ private func hidsSubeventInputReportEnableGetConHandle(_ event: UnsafePointer<UI
     UInt16(event[3]) | (UInt16(event[4]) << 8) // little_endian_read_16(event, 3)
 }
 
-@_cdecl("smk_ble_hid_packet_handler")
+@c(smk_ble_hid_packet_handler)
 private func packetHandler(_ packetType: UInt8, _ channel: UInt16, _ packet: UnsafeMutablePointer<UInt8>?, _ size: UInt16) {
     guard packetType == 0x04, let packet = packet else { return } // HCI_EVENT_PACKET (bluetooth.h) — verified 0x04
     let eventType = hciEventPacketGetType(packet)
     if eventType == 0x05 { // HCI_EVENT_DISCONNECTION_COMPLETE (btstack_defines.h) — verified 0x05u
         conHandle = hciConHandleInvalid
+        reportQueue.removeAll()
+    } else if eventType == 0xE7 { // HCI_EVENT_META_GAP (btstack_defines.h) — verified 0xE7u
+        // GAP_SUBEVENT_LE_CONNECTION_COMPLETE (0x08): status at 3, handle LE16 at 4
+        // (btstack_event.h gap_subevent_le_connection_complete_get_connection_handle).
+        // With SMK_BLE_FAST_CONN_PARAMS (CMake option, default off, like the
+        // ESP32-C6's CONFIG_SMK_BLE_FAST_CONN_PARAMS), ask for a short interval
+        // with peripheral latency; the host may still refuse or pick its own
+        // (iOS). The "BLE conn" log below reports what was granted either way.
+        #if SMK_BLE_FAST_CONN_PARAMS
+        if packet[2] == 0x08 && packet[3] == 0 {
+            _ = gap_request_connection_parameter_update(
+                le16(packet, 4), smkBleConnItvlMin, smkBleConnItvlMax, smkBleConnLatency, smkBleSupervisionTimeout)
+        }
+        #endif
+    } else if eventType == 0x3E { // HCI_EVENT_LE_META (btstack_defines.h) — verified 0x3Eu
+        // HCI_SUBEVENT_LE_CONNECTION_UPDATE_COMPLETE (0x03): status 3, handle 4,
+        // interval LE16 at 6, latency LE16 at 8.
+        if packet[2] == 0x03 && packet[3] == 0 {
+            logBleConn(interval: le16(packet, 6), latency: le16(packet, 8))
+        }
     } else if eventType == 0xF1 { // HCI_EVENT_HIDS_META (btstack_defines.h) — verified 0xF1u
         let subevent = hciEventHidsMetaGetSubeventCode(packet)
         switch subevent {
         case 0x05: // HIDS_SUBEVENT_INPUT_REPORT_ENABLE (btstack_defines.h) — verified 0x05u
             conHandle = hidsSubeventInputReportEnableGetConHandle(packet)
+            // Deliver a report latched before the host subscribed.
+            if !reportQueue.isEmpty { _ = hids_device_request_can_send_now_event(conHandle) }
         case 0x02: // HIDS_SUBEVENT_PROTOCOL_MODE — verified 0x02u
             protocolMode = hidsSubeventProtocolModeGetProtocolMode(packet)
         case 0x01: // HIDS_SUBEVENT_CAN_SEND_NOW — verified 0x01u
-            if reportDirty { sendPending() }
+            sendPending()
         default:
             break
         }
@@ -231,10 +279,10 @@ private func packetHandler(_ packetType: UInt8, _ channel: UInt16, _ packet: Uns
 // advertising, event-handler registration, then HCI power-on. Call exactly
 // once, after the port's HCI transport is fully registered (hci_init() has
 // run) — hci_power_control(HCI_POWER_ON) at the end is what triggers the
-// transport's own init/boot sequence. @_cdecl so the C transport files
+// transport's own init/boot sequence. @c so the C transport files
 // (ble_hid_sdc.c, ble_hid_wb.c) can call it; the RP2040 Swift transports
 // call it same-module.
-@_cdecl("smk_ble_hid_gatt_setup")
+@c
 func smk_ble_hid_gatt_setup() {
     l2cap_init()
     sm_init()
@@ -258,8 +306,8 @@ func smk_ble_hid_gatt_setup() {
     // gap_advertisements_set_params's direct_address is memcpy'd into
     // hci_stack's own storage synchronously — BTstack does NOT retain this
     // pointer, so a withUnsafeBufferPointer-scoped one is fine here.
-    let nullAddr = [UInt8](repeating: 0, count: 6)
-    nullAddr.withUnsafeBufferPointer { addrPtr in
+    let nullAddr = InlineArray<6, UInt8>(repeating: 0)
+    nullAddr.span.withUnsafeBufferPointer { addrPtr in
         gap_advertisements_set_params(0x0030, 0x0030, 0, 0, addrPtr.baseAddress!, 0x07, 0x00)
     }
     // gap_advertisements_set_data stores this pointer long-term too — must
@@ -278,16 +326,31 @@ func smk_ble_hid_gatt_setup() {
     _ = hci_power_control(1) // HCI_POWER_ON (hci_cmd.h HCI_POWER_MODE) — verified 1
 }
 
-// Called from the shared scan loop (Sources/smk/Main.swift, same-module
-// resolution on every target that compiles this file). Degrades gracefully
-// without a connection — the report is latched and sent once a host
-// subscribes.
-func send_keyboard_report(_ modifier: UInt8, _ keys: UnsafePointer<UInt8>) {
-    pendingReport[0] = modifier
-    pendingReport[1] = 0
-    for i in 0..<6 { pendingReport[2 + i] = keys[i] }
-    reportDirty = true
+// Called from the shared scan loop (via BleHidTransport below). The report
+// is queued and sent on the next CAN_SEND_NOW. Without a connection only the
+// newest report is latched (the queue is replaced), and sent once a host
+// subscribes. Always accepted: the queue owns delivery.
+func send_keyboard_report(_ report: HIDReport) -> Bool {
+    if conHandle == hciConHandleInvalid { reportQueue.removeAll() }
+    reportQueue.push(report)
     if conHandle != hciConHandleInvalid {
         _ = hids_device_request_can_send_now_event(conHandle)
     }
+    return true
+}
+
+struct BleHidTransport: HIDTransport {
+    func send(_ report: borrowing HIDReport) -> Bool {
+        send_keyboard_report(report)
+    }
+}
+
+func makeBleTransport() -> (any HIDTransport)? {
+    // Feather nRF52840 bring-up: USB HID only, BLE init deliberately skipped.
+    #if SMK_BOARD_FEATHER_NRF52840
+    return nil
+    #else
+    init_ble_hid()
+    return BleHidTransport()
+    #endif
 }

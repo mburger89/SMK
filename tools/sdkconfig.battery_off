@@ -1,0 +1,2 @@
+# smk_kbd battery overlay: defaults, idle scan explicitly off (A/B baseline B0).
+# CONFIG_SMK_IDLE_SCAN is not set

@@ -61,10 +61,7 @@ private func expectedAction(_ token: String) -> KeyAction {
         let jsonDriven = try #require(matrix["colsAreDriven"] as? Int) != 0
         let jsonLayers = try layers(of: spec)
 
-        let decoded = board.bytes.withUnsafeBufferPointer {
-            decodeKeymapPayload($0.baseAddress, count: $0.count)
-        }
-        let payload = try #require(decoded, "\(board.board) payload did not decode")
+        let payload = try decodeKeymapPayload(board.bytes.span)
 
         #expect(payload.rows == jsonRows, "\(board.board) rows")
         #expect(payload.cols == jsonCols, "\(board.board) cols")
@@ -102,5 +99,5 @@ private func expectedAction(_ token: String) -> KeyAction {
 /// takes the same fallback branch.
 @Test func hostBuildFallsBackToTheSmkKbdBoard() throws {
     let smkKbd = try #require(generatedBoardPayloads.first { $0.board == "smk_kbd" })
-    #expect(defaultKeymapBytes == smkKbd.bytes)
+    #expect(defaultKeymapArray == smkKbd.bytes)
 }

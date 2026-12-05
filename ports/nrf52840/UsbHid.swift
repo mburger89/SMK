@@ -61,7 +61,7 @@ func smk_keymap_usb_service()
 @_extern(c, "tusb_int_handler")
 func tusb_int_handler(_ rhport: UInt8, _ inIsr: Bool)
 
-@_cdecl("USBD_IRQHandler")
+@c
 func USBD_IRQHandler() {
     tusb_int_handler(0, true)
 }
@@ -74,21 +74,24 @@ func init_wired_link() {
 }
 
 // Pump TinyUSB. Must be called frequently from the main loop; the
-// vTaskDelay shim in platform_glue.c (a C file) calls this every scan
+// smk_platform_poll in platform_glue.c (a C file) calls this every scan
 // tick via its own `extern void kb_usb_task(void);` declaration — that
 // crosses the Swift/C boundary for real (unlike init_wired_link/
 // send_wired_report below, called only from Main.swift, plain Swift-to-
-// Swift same-module resolution), so this one needs @_cdecl.
-@_cdecl("kb_usb_task")
+// Swift same-module resolution), so this one needs @c.
+@c
 func kb_usb_task() {
     tud_task_ext(UInt32.max, false) // wait-forever, not-in-ISR: same as tud_task()
     smk_keymap_usb_service()
 }
 
 // Send a standard 8-byte boot-keyboard report: [modifier][reserved][6 keys].
-func send_wired_report(_ modifier: UInt8, _ keys: UnsafePointer<UInt8>) {
-    guard tud_hid_n_ready(0) else { return }
-    _ = tud_hid_n_keyboard_report(0, 0, modifier, keys)
+/// `false` when the IN endpoint is busy or TinyUSB refused the report; the
+/// scan loop then offers the then-current report again on the next scan
+/// instead of recording it as sent.
+func send_wired_report(_ modifier: UInt8, _ keys: UnsafePointer<UInt8>) -> Bool {
+    guard tud_hid_n_ready(0) else { return false }
+    return tud_hid_n_keyboard_report(0, 0, modifier, keys)
 }
 
 // TinyUSB's own weak default for this symbol (src/tusb.c) only exists when
@@ -98,18 +101,28 @@ func send_wired_report(_ modifier: UInt8, _ keys: UnsafePointer<UInt8>) {
 // link fails outright with an undefined reference (discovered empirically:
 // tusb_time_delay_ms_api's OPT_OS_NONE fallback body, compiled unconditionally
 // into tusb.c, references it). Crosses the Swift/C boundary for real (called
-// from TinyUSB's C sources), hence @_cdecl.
+// from TinyUSB's C sources), hence @c.
 //
-// Like vTaskDelay's busy-loop in platform_glue.c, this is an UNCALIBRATED
-// per-call counter, NOT a real millisecond clock — no hardware timer is
+// (Historical: this used to be an UNCALIBRATED per-call counter), NOT a real millisecond clock — no hardware timer is
 // wired up yet (Task 5's MPSL/RTC init claims that peripheral). It's only
 // enough to guarantee any bounded `while (tusb_time_millis_api() - t0 < ms)`
 // wait TinyUSB does internally terminates, not that it takes the right
 // amount of real time; needs a real tick source before hardware bring-up.
-private var s_millisCounter: UInt32 = 0
-
-@_cdecl("tusb_time_millis_api")
+// A real millisecond clock now: the shared SysTick clock
+// (ports/common/SysTickClock.swift, started from main()).
+@c
 func tusb_time_millis_api() -> UInt32 {
-    s_millisCounter &+= 1
-    return s_millisCounter
+    smk_now_ms()
+}
+
+struct UsbHidTransport: HIDTransport {
+    func send(_ report: borrowing HIDReport) -> Bool {
+        let modifier = report.modifier
+        return report.withKeyBytes { send_wired_report(modifier, $0) }
+    }
+}
+
+func makeWiredTransport() -> (any HIDTransport)? {
+    init_wired_link()
+    return UsbHidTransport()
 }

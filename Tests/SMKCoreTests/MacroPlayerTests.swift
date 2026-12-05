@@ -79,7 +79,7 @@ import Testing
 
 @Test func textTypesOneCharacterAtATime() {
     var player = MacroPlayer()
-    player.start(MacroDefinition(id: 0, steps: [.text("ab", msPerChar: 10)]))
+    player.start(MacroDefinition(id: 0, steps: [textStep("ab", msPerChar: 10)]))
     guard case .report(let first, _) = player.tick() else {
         Issue.record("expected 'a'"); return
     }
@@ -97,7 +97,7 @@ import Testing
     // editor's UI slider) would emit one empty report per character and
     // run for the "right" total duration while typing nothing at all.
     var player = MacroPlayer()
-    player.start(MacroDefinition(id: 0, steps: [.text("ab", msPerChar: 0)]))
+    player.start(MacroDefinition(id: 0, steps: [textStep("ab", msPerChar: 0)]))
     guard case .report(let first, _) = player.tick() else {
         Issue.record("expected 'a' to actually be pressed"); return
     }
@@ -111,7 +111,7 @@ import Testing
 
 @Test func uppercaseTextCarriesShift() {
     var player = MacroPlayer()
-    player.start(MacroDefinition(id: 0, steps: [.text("A", msPerChar: 10)]))
+    player.start(MacroDefinition(id: 0, steps: [textStep("A", msPerChar: 10)]))
     guard case .report(let r, _) = player.tick() else {
         Issue.record("expected a report"); return
     }
@@ -121,7 +121,7 @@ import Testing
 
 @Test func unmappableCharacterAbortsRatherThanGuessing() {
     var player = MacroPlayer()
-    player.start(MacroDefinition(id: 0, steps: [.text("\u{7F}", msPerChar: 10)]))
+    player.start(MacroDefinition(id: 0, steps: [textStep("\u{7F}", msPerChar: 10)]))
     #expect(player.tick() == .finished())
 }
 
@@ -423,9 +423,84 @@ private func runToCompletion(_ player: inout MacroPlayer, applying engine: inout
     var player = MacroPlayer()
     player.start(MacroDefinition(id: 0, steps: [
         .layer(momentary: true, n: 2),
-        .text("\u{7F}", msPerChar: 10),
+        textStep("\u{7F}", msPerChar: 10),
     ]))
     runToCompletion(&player, applying: &engine)
     #expect(player.isActive == false)
     #expect(engine.isLayerActive(2) == false)
+}
+
+// MARK: - tickMs
+
+@Test func macroTicksTakesATickLength() {
+    #expect(macroTicks(forMs: 30, tickMs: 1) == 30)
+    #expect(macroTicks(forMs: 0, tickMs: 1) == 0)
+    #expect(macroTicks(forMs: 5, tickMs: 10) == 1)
+    #expect(macroTicks(forMs: 11, tickMs: 10) == 2)
+}
+
+/// Ticks during which the first key slot is held down, plus total ticks.
+private func run(_ steps: [MacroStep], tickMs: Int) -> (held: Int, total: Int) {
+    var p = MacroPlayer(tickMs: tickMs)
+    p.start(MacroDefinition(id: 0, steps: steps))
+    var held = 0, total = 0
+    while true {
+        let out = p.tick()
+        if out == .finished() || total > 2000 { break }
+        if case .report(let r, _) = out, r.keys[0] != 0 { held += 1 }
+        total += 1
+    }
+    return (held, total)
+}
+
+@Test func oneMsTickDelayRunsExactMilliseconds() {
+    #expect(run([.delay(ms: 30)], tickMs: 1).total == 30)
+}
+
+@Test func oneMsTickKeystrokeHoldsAreExactButNeverUnderTenMs() {
+    let a = KeyCode.a.rawValue
+    #expect(run([.keystroke(mods: 0, key: a, holdMs: 1)], tickMs: 1).held == 10)
+    #expect(run([.keystroke(mods: 0, key: a, holdMs: 0)], tickMs: 1).held == 10)
+    #expect(run([.keystroke(mods: 0, key: a, holdMs: 15)], tickMs: 1).held == 15)
+    #expect(run([.keystroke(mods: 0, key: a, holdMs: 15)], tickMs: 10).held == 2)
+}
+
+@Test func oneMsTickTextCharacterHoldIsAtLeastTenMs() {
+    #expect(run([textStep("a", msPerChar: 1)], tickMs: 1).held == 10)
+}
+
+// Text steps carry raw bytes, never a String: invalid / non-ASCII bytes must reach the
+// player untouched and abort the macro at the first byte asciiKeystroke cannot map.
+@Test func invalidUtf8TextBytesTypeUpToTheBadByteThenAbort() throws {
+    var payload: [UInt8] = [1, 1, 1, 0, 1, 0, 5, 6]   // 1x1, 0 layers, 1 macro
+    payload += [7, 0, 1]                              // macro id 7, empty name, 1 step
+    payload += [0x04, 0, 10, 3, 0x61, 0xFF, 0x62]     // text "a", 0xFF, "b"
+    let decoded = try decodeKeymapPayload(payload.span)
+    #expect(decoded.macros[0].steps == [.text([0x61, 0xFF, 0x62], msPerChar: 10)])
+
+    var player = MacroPlayer()
+    player.start(decoded.macros[0])
+    guard case .report(let r, _) = player.tick() else {
+        Issue.record("expected 'a'"); return
+    }
+    #expect(r.keys[0] == KeyCode.a.rawValue)
+    _ = player.tick()                                 // release between characters
+    #expect(player.tick() == .finished())            // aborts at 0xFF, never types 'b'
+}
+
+@Test func validMultiByteUtf8TypesLeadingAsciiThenAborts() {
+    var player = MacroPlayer()
+    player.start(MacroDefinition(id: 0, steps: [.text([0x61, 0xC3, 0xA9], msPerChar: 10)]))
+    guard case .report(let r, _) = player.tick() else {
+        Issue.record("expected 'a'"); return
+    }
+    #expect(r.keys[0] == KeyCode.a.rawValue)
+    _ = player.tick()
+    #expect(player.tick() == .finished())
+}
+
+@Test func textStepEqualityIsByBytesInsideRepeatBlocks() {
+    let a = MacroStep.repeatBlock(count: 2, steps: [.text([0x61], msPerChar: 5)])
+    #expect(a == .repeatBlock(count: 2, steps: [.text([0x61], msPerChar: 5)]))
+    #expect(a != .repeatBlock(count: 2, steps: [.text([0x62], msPerChar: 5)]))
 }

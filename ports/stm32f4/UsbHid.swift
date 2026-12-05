@@ -7,14 +7,9 @@
 // already established (and verified against the vendored source) the real
 // exported equivalents used below.
 
-private let gpioaBase: UInt32 = 0x40020000
-private let gpioaModer = UnsafeMutablePointer<UInt32>(bitPattern: UInt(gpioaBase + 0x00))!
-private let gpioaAfrh = UnsafeMutablePointer<UInt32>(bitPattern: UInt(gpioaBase + 0x24))!
-
-private let rccAhb1Enr = UnsafeMutablePointer<UInt32>(bitPattern: UInt(0x40023800 + 0x30))!
-private let rccAhb2Enr = UnsafeMutablePointer<UInt32>(bitPattern: UInt(0x40023800 + 0x34))!
-private let rccAhb1EnrGpioaEn: UInt32 = 1 << 0
-private let rccAhb2EnrOtgfsEn: UInt32 = 1 << 7
+// GPIOA (base 0x4002_0000) through GPIOInit.swift's GPIOConfigPort; RCC
+// through ClockInit.swift's RCCBlock. All accesses are swift-mmio (volatile).
+private let gpioaConfig = GPIOConfigPort(unsafeAddress: 0x40020000)
 
 private let afAlternateFunctionMode: UInt32 = 0b10
 private let af10: UInt32 = 0b1010
@@ -25,17 +20,17 @@ private let af10: UInt32 = 0b1010
 // that vendored header during this plan's research). Must run before
 // init_wired_link() below.
 private func enableUsbClockAndPins() {
-    rccAhb1Enr.pointee |= rccAhb1EnrGpioaEn
-    rccAhb2Enr.pointee |= rccAhb2EnrOtgfsEn
+    rcc.ahb1enr.modify { $0.gpioaen = true }
+    rcc.ahb2enr.modify { $0.otgfsen = true }
 
     // PA11 = D-, PA12 = D+, both alternate-function mode, AF10 (OTG_FS).
     let moderMask: UInt32 = (0b11 << 22) | (0b11 << 24)
     let moderValue: UInt32 = (afAlternateFunctionMode << 22) | (afAlternateFunctionMode << 24)
-    gpioaModer.pointee = (gpioaModer.pointee & ~moderMask) | moderValue
+    gpioaConfig.moder.modify { $0.value = ($0.value & ~moderMask) | moderValue }
 
     let afrhMask: UInt32 = (0b1111 << 12) | (0b1111 << 16)
     let afrhValue: UInt32 = (af10 << 12) | (af10 << 16)
-    gpioaAfrh.pointee = (gpioaAfrh.pointee & ~afrhMask) | afrhValue
+    gpioaConfig.afrh.modify { $0.value = ($0.value & ~afrhMask) | afrhValue }
 }
 
 @_extern(c, "tusb_rhport_init")
@@ -68,7 +63,7 @@ func smk_keymap_usb_service()
 @_extern(c, "tusb_int_handler")
 func tusb_int_handler(_ rhport: UInt8, _ inIsr: Bool)
 
-@_cdecl("OTG_FS_IRQHandler")
+@c
 func OTG_FS_IRQHandler() {
     tusb_int_handler(0, true)
 }
@@ -78,31 +73,48 @@ func init_wired_link() {
     _ = tusb_rhport_init(0, nil)
 }
 
-// Pump TinyUSB. Called every scan tick from platform_glue.c's vTaskDelay
+// Pump TinyUSB. Called every scan tick from platform_glue.c's smk_platform_poll
 // via its own `extern void kb_usb_task(void);` declaration — a real
-// Swift/C boundary crossing, so @_cdecl (unlike init_wired_link/
+// Swift/C boundary crossing, so @c (unlike init_wired_link/
 // send_wired_report below, called only from Main.swift, plain Swift-to-
 // Swift same-module resolution).
-@_cdecl("kb_usb_task")
+@c
 func kb_usb_task() {
     tud_task_ext(UInt32.max, false) // wait-forever, not-in-ISR
     smk_keymap_usb_service()
 }
 
 // Send a standard 8-byte boot-keyboard report: [modifier][reserved][6 keys].
-func send_wired_report(_ modifier: UInt8, _ keys: UnsafePointer<UInt8>) {
-    guard tud_hid_n_ready(0) else { return }
-    _ = tud_hid_n_keyboard_report(0, 0, modifier, keys)
+/// `false` when the IN endpoint is busy or TinyUSB refused the report; the
+/// scan loop then offers the then-current report again on the next scan
+/// instead of recording it as sent.
+func send_wired_report(_ modifier: UInt8, _ keys: UnsafePointer<UInt8>) -> Bool {
+    guard tud_hid_n_ready(0) else { return false }
+    return tud_hid_n_keyboard_report(0, 0, modifier, keys)
 }
 
 // TinyUSB requires this when CFG_TUSB_OS == OPT_OS_NONE (no RTOS) — same
 // requirement ports/nrf52840/UsbHid.swift's tusb_time_millis_api already
 // documents (verified against the vendored tusb.c). Uncalibrated per-call
 // counter, NOT a real millisecond clock — no hardware timer wired up yet.
-private var s_millisCounter: UInt32 = 0
-
-@_cdecl("tusb_time_millis_api")
+// A real millisecond clock now: the shared SysTick clock
+// (ports/common/SysTickClock.swift, started from main()).
+@c
 func tusb_time_millis_api() -> UInt32 {
-    s_millisCounter &+= 1
-    return s_millisCounter
+    smk_now_ms()
 }
+
+struct UsbHidTransport: HIDTransport {
+    func send(_ report: borrowing HIDReport) -> Bool {
+        let modifier = report.modifier
+        return report.withKeyBytes { send_wired_report(modifier, $0) }
+    }
+}
+
+func makeWiredTransport() -> (any HIDTransport)? {
+    init_wired_link()
+    return UsbHidTransport()
+}
+
+// No radio on this board: no BLE transport.
+func makeBleTransport() -> (any HIDTransport)? { nil }

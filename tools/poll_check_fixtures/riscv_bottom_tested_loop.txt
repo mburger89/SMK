@@ -1,0 +1,7 @@
+# need: 1
+# expect: PASS
+# hand-written RISC-V: bottom-tested register poll closed by bnez.
+42000100:	lw	a5,0(a0)
+42000102:	andi	a5,a5,1
+42000104:	bnez	a5,42000100 <poll>
+42000106:	ret

@@ -9,8 +9,11 @@
 #define ENABLE_LE_PERIPHERAL
 #define ENABLE_LE_SECURE_CONNECTIONS
 #define ENABLE_L2CAP_LE_CREDIT_BASED_FLOW_CONTROL_MODE
-#define ENABLE_LOG_INFO
-#define ENABLE_LOG_ERROR
+// BTstack logging is OFF: no hci_dump backend is ever installed (nothing calls hci_dump_init), so
+// log_info()/log_error() were runtime no-ops that still cost 10-14 KB of format strings and call
+// sites. To trace BTstack again, re-add `#define ENABLE_LOG_INFO` / `#define ENABLE_LOG_ERROR` and call
+// hci_dump_init(hci_dump_embedded_stdout_get_instance()) in this port's BLE bring-up.
+// ENABLE_PRINTF_HEXDUMP stays: hci_dump_embedded_stdout.c #errors without it.
 #define ENABLE_PRINTF_HEXDUMP
 
 // BTstack configuration. buffers, sizes, ...

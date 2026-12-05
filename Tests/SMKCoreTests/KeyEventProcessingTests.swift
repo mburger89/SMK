@@ -8,16 +8,16 @@ import Testing
     var currentMode = ConnectionMode.bluetooth
 
     let result = processKeyEvents(
-        cleanScan: [true, false],
-        lastScan: [false, false],
-        colCount: 2,
+        cleanScan: bits([true, false]),
+        lastScan: bits([false, false]),
+        keyCount: 2, colCount: 2,
         pressedActions: &pressedActions,
         engine: &engine,
         hasWiredBridge: false,
         currentMode: &currentMode
     )
 
-    #expect(result.report.keys == [KeyCode.a.rawValue, 0, 0, 0, 0, 0])
+    #expect(result.report.withKeyBytes { p in (0..<6).map { p[$0] } } == [KeyCode.a.rawValue, 0, 0, 0, 0, 0])
     #expect(result.transitions == [KeyTransition(position: KeyPosition(row: 0, col: 0), pressed: true)])
 }
 
@@ -28,9 +28,9 @@ import Testing
     var currentMode = ConnectionMode.bluetooth
 
     let result = processKeyEvents(
-        cleanScan: [false],
-        lastScan: [true],
-        colCount: 1,
+        cleanScan: bits([false]),
+        lastScan: bits([true]),
+        keyCount: 1, colCount: 1,
         pressedActions: &pressedActions,
         engine: &engine,
         hasWiredBridge: false,
@@ -39,7 +39,7 @@ import Testing
 
     #expect(pressedActions == [.none])
     #expect(result.transitions == [KeyTransition(position: KeyPosition(row: 0, col: 0), pressed: false)])
-    #expect(result.report.keys == [0, 0, 0, 0, 0, 0])
+    #expect(result.report.withKeyBytes { p in (0..<6).map { p[$0] } } == [0, 0, 0, 0, 0, 0])
 }
 
 @Test func keyEventProcessingMomentaryLayerActivatesWhileHeld() {
@@ -49,14 +49,14 @@ import Testing
     var currentMode = ConnectionMode.bluetooth
 
     _ = processKeyEvents(
-        cleanScan: [true], lastScan: [false], colCount: 1,
+        cleanScan: bits([true]), lastScan: bits([false]), keyCount: 1, colCount: 1,
         pressedActions: &pressedActions, engine: &engine,
         hasWiredBridge: false, currentMode: &currentMode
     )
     #expect(engine.isLayerActive(1) == true)
 
     _ = processKeyEvents(
-        cleanScan: [false], lastScan: [true], colCount: 1,
+        cleanScan: bits([false]), lastScan: bits([true]), keyCount: 1, colCount: 1,
         pressedActions: &pressedActions, engine: &engine,
         hasWiredBridge: false, currentMode: &currentMode
     )
@@ -70,12 +70,12 @@ import Testing
     var currentMode = ConnectionMode.bluetooth
 
     _ = processKeyEvents(
-        cleanScan: [true], lastScan: [false], colCount: 1,
+        cleanScan: bits([true]), lastScan: bits([false]), keyCount: 1, colCount: 1,
         pressedActions: &pressedActions, engine: &engine,
         hasWiredBridge: false, currentMode: &currentMode
     )
     _ = processKeyEvents(
-        cleanScan: [false], lastScan: [true], colCount: 1,
+        cleanScan: bits([false]), lastScan: bits([true]), keyCount: 1, colCount: 1,
         pressedActions: &pressedActions, engine: &engine,
         hasWiredBridge: false, currentMode: &currentMode
     )
@@ -89,7 +89,7 @@ import Testing
     var currentMode = ConnectionMode.bluetooth
 
     let result = processKeyEvents(
-        cleanScan: [true], lastScan: [false], colCount: 1,
+        cleanScan: bits([true]), lastScan: bits([false]), keyCount: 1, colCount: 1,
         pressedActions: &pressedActions, engine: &engine,
         hasWiredBridge: true, currentMode: &currentMode
     )
@@ -105,7 +105,7 @@ import Testing
     var currentMode = ConnectionMode.bluetooth
 
     let result = processKeyEvents(
-        cleanScan: [true], lastScan: [false], colCount: 1,
+        cleanScan: bits([true]), lastScan: bits([false]), keyCount: 1, colCount: 1,
         pressedActions: &pressedActions, engine: &engine,
         hasWiredBridge: false, currentMode: &currentMode
     )
@@ -121,13 +121,13 @@ import Testing
     var currentMode = ConnectionMode.bluetooth
 
     let result = processKeyEvents(
-        cleanScan: [true, true], lastScan: [false, false], colCount: 2,
+        cleanScan: bits([true, true]), lastScan: bits([false, false]), keyCount: 2, colCount: 2,
         pressedActions: &pressedActions, engine: &engine,
         hasWiredBridge: false, currentMode: &currentMode
     )
 
     #expect(result.report.modifier == Modifier.leftShift.rawValue)
-    #expect(result.report.keys == [KeyCode.a.rawValue, 0, 0, 0, 0, 0])
+    #expect(result.report.withKeyBytes { p in (0..<6).map { p[$0] } } == [KeyCode.a.rawValue, 0, 0, 0, 0, 0])
 }
 
 @Test func keyEventProcessingCapturesModeAtEachToggleInstantWhenTwoKeysToggleInOneCycle() {
@@ -137,7 +137,7 @@ import Testing
     var currentMode = ConnectionMode.bluetooth
 
     let result = processKeyEvents(
-        cleanScan: [true, true], lastScan: [false, false], colCount: 2,
+        cleanScan: bits([true, true]), lastScan: bits([false, false]), keyCount: 2, colCount: 2,
         pressedActions: &pressedActions, engine: &engine,
         hasWiredBridge: true, currentMode: &currentMode
     )
@@ -153,7 +153,7 @@ import Testing
     var currentMode = ConnectionMode.bluetooth
 
     let result = processKeyEvents(
-        cleanScan: [true, false], lastScan: [false, false], colCount: 2,
+        cleanScan: bits([true, false]), lastScan: bits([false, false]), keyCount: 2, colCount: 2,
         pressedActions: &pressedActions, engine: &engine,
         hasWiredBridge: false, currentMode: &currentMode
     )
@@ -167,7 +167,7 @@ import Testing
     var currentMode = ConnectionMode.bluetooth
 
     let result = processKeyEvents(
-        cleanScan: [true], lastScan: [false], colCount: 1,
+        cleanScan: bits([true]), lastScan: bits([false]), keyCount: 1, colCount: 1,
         pressedActions: &pressedActions, engine: &engine,
         hasWiredBridge: false, currentMode: &currentMode
     )
@@ -181,7 +181,7 @@ import Testing
     var currentMode = ConnectionMode.bluetooth
 
     let result = processKeyEvents(
-        cleanScan: [false], lastScan: [true], colCount: 1,
+        cleanScan: bits([false]), lastScan: bits([true]), keyCount: 1, colCount: 1,
         pressedActions: &pressedActions, engine: &engine,
         hasWiredBridge: false, currentMode: &currentMode
     )
@@ -205,10 +205,53 @@ import Testing
     var currentMode = ConnectionMode.bluetooth
 
     let result = processKeyEvents(
-        cleanScan: [true], lastScan: [true], colCount: 1,
+        cleanScan: bits([true]), lastScan: bits([true]), keyCount: 1, colCount: 1,
         pressedActions: &pressedActions, engine: &engine,
         hasWiredBridge: false, currentMode: &currentMode
     )
     #expect(result.transitions.isEmpty)
     #expect(result.report.keys[0] == KeyCode.a.rawValue)
+}
+
+@Test func positionZeroIsRowZeroColZero() {
+    // Review focus: Main.swift's factory-reset check reads matrix.scan()[0]
+    // as "row 0, col 0" -- bitset position 0 must map back to exactly that.
+    var engine = LayerEngine()
+    engine.loadTestKeymap([[["key:a", "none", "none"], ["none", "none", "none"]]])
+    var pressed = [KeyAction](repeating: .none, count: 6)
+    var mode = ConnectionMode.bluetooth
+    var clean = KeyBitset(); clean[0] = true
+    let r = processKeyEvents(cleanScan: clean, lastScan: KeyBitset(), keyCount: 6, colCount: 3,
+                             pressedActions: &pressed, engine: &engine, hasWiredBridge: false, currentMode: &mode)
+    #expect(r.transitions == [KeyTransition(position: KeyPosition(row: 0, col: 0), pressed: true)])
+}
+
+// A zero-key board (feather_nrf52840, or an invalid half-empty matrix that
+// Main.swift reduces to one) still runs the scan loop: every stage must be a
+// harmless no-op with zero keys rather than trap.
+@Test func zeroKeyBoardScanLoopStagesAreNoOps() {
+    var debouncer = DebouncedMatrix(totalKeys: 0)
+    var engine = LayerEngine()
+    var pressedActions: [KeyAction] = []
+    var currentMode = ConnectionMode.bluetooth
+    var last = KeyBitset()
+
+    for _ in 0..<20 {
+        let clean = debouncer.update(rawScan: KeyBitset())
+        #expect(!clean.any)
+        let result = processKeyEvents(
+            cleanScan: clean, lastScan: last,
+            keyCount: 0, colCount: 0,
+            pressedActions: &pressedActions,
+            engine: &engine,
+            hasWiredBridge: false,
+            currentMode: &currentMode
+        )
+        #expect(result.transitions.isEmpty)
+        #expect(result.macroEvents.isEmpty)
+        #expect(result.connectionEvents.isEmpty)
+        last = clean
+    }
+    // The boot-time factory-reset probe reads position 0 of an empty scan.
+    #expect(KeyBitset()[0] == false)
 }

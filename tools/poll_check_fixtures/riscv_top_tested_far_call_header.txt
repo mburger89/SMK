@@ -1,0 +1,10 @@
+# need: 1
+# expect: PASS
+# hand-written RISC-V: top-tested loop whose header makes a far call (auipc + objdump's `jalr off(ra)` alias, rd = ra implied) before the exit test.
+42000400:	auipc	ra,0x0
+42000404:	jalr	-1630(ra) # 42000000 <smk_now_ms>
+42000408:	bgeu	a0,a1,42000416 <poll+0x16>
+4200040c:	jalr	a5
+4200040e:	addi	a2,a2,1
+42000412:	j	42000400 <poll>
+42000416:	ret

@@ -20,12 +20,28 @@
  * match exactly what startup_stm32wb55xx_cm4.s's Reset_Handler references.
  */
 
+/* Flash layout. The code window is the existing conservative 448 KB CPU1
+ * region (see above), with its top 12 KB reserved for storage so nothing new
+ * is claimed toward CPU2 (the HCILayer_extended firmware installs at
+ * 0x080DC000 on 1 MB parts; FlashBackend.swift also checks FLASH->SFR at
+ * runtime for other CPU2 images):
+ *   0x08000000  436K  FLASH    code and the .data load image
+ *   0x0806D000   4K   page 109 BLE bond bank 0  (__smk_bond_store_start)
+ *   0x0806E000   4K   page 110 BLE bond bank 1
+ *   0x0806F000   4K   page 111 runtime keymap   (__smk_keymap_store_start)
+ * Nothing is linked into STORAGE; an ASSERT below keeps code out of it. */
 MEMORY
 {
-  FLASH (rx)      : ORIGIN = 0x08000000, LENGTH = 448K
+  FLASH (rx)      : ORIGIN = 0x08000000, LENGTH = 436K
+  STORAGE (r)     : ORIGIN = 0x0806D000, LENGTH = 12K
   RAM (xrw)       : ORIGIN = 0x20000000, LENGTH = 192K
   MAILBOX_RAM (xrw) : ORIGIN = 0x20030000, LENGTH = 32K
 }
+
+__smk_bond_store_start = ORIGIN(STORAGE);
+__smk_bond_store_end = ORIGIN(STORAGE) + 8K;
+__smk_keymap_store_start = ORIGIN(STORAGE) + 8K;
+__smk_keymap_store_end = ORIGIN(STORAGE) + LENGTH(STORAGE);
 
 _estack = ORIGIN(RAM) + LENGTH(RAM);
 _Min_Heap_Size = 0x400;
@@ -49,6 +65,15 @@ SECTIONS
     *(.text*)
     *(.rodata)
     *(.rodata*)
+    /* Swift type metadata / value-witness tables land in .data.rel.ro. This is a
+       static link with no dynamic loader, so it is final at link time: keep it in
+       flash instead of letting .data's *(.data*) copy it into RAM. Must precede .data. */
+    *(.data.rel.ro .data.rel.ro.*)
+    /* Likewise the GOT (Swift's stack protector reaches __stack_chk_guard
+       through it). As an orphan it landed at _edata, just past the range
+       Reset_Handler copies to RAM, so the guard pointer was whatever SRAM
+       held at power-on. Final at link time, so it lives in flash. */
+    *(.got .got.plt)
     *(.glue_7)
     *(.glue_7t)
     *(.eh_frame)
@@ -215,6 +240,9 @@ SECTIONS
      CPU1-private and live in RAM, placed above between .bss and
      ._user_heap_stack. See the comment there for why that position is
      load-bearing. */
+
+  ASSERT(LOADADDR(.data) + SIZEOF(.data) <= __smk_bond_store_start,
+         "the image overlaps the bond/keymap storage pages")
 
   /DISCARD/ :
   {

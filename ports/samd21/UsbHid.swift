@@ -13,20 +13,20 @@
 // USB pad calibration (PADCAL from the factory fuses) is done by TinyUSB's
 // dcd_samd.c itself — verified against the vendored source, no glue needed.
 
-private let pmAhbMask = UnsafeMutablePointer<UInt32>(bitPattern: UInt(0x4000_0400 + 0x14))!
-private let pmApbBMask = UnsafeMutablePointer<UInt32>(bitPattern: UInt(0x4000_0400 + 0x1C))!
+// Registers are swift-mmio (volatile): PM/GCLK blocks from ClockInit.swift,
+// PORT from GPIORegisters.swift's `gpio.port`. Widths as before: PM 32-bit,
+// CLKCTRL 16-bit (8-bit for the ID-select write), PMUX/PINCFG and the USB
+// INTFLAG bytes 8-bit.
 private let pmAhbMaskUsb: UInt32 = 1 << 6
 private let pmApbBMaskUsb: UInt32 = 1 << 5
 
-private let gclkClkCtrl16 = UnsafeMutablePointer<UInt16>(bitPattern: UInt(0x4000_0C02))!
 private let clkCtrlIdUsb: UInt16 = 0x6
 private let clkCtrlGen0: UInt16 = 0 << 8
 private let clkCtrlClkEn: UInt16 = 1 << 14
 
-private let portABase2: UInt32 = 0x4100_4400
-private let portAPmux12 = UnsafeMutablePointer<UInt8>(bitPattern: UInt(portABase2 + 0x30 + 12))! // pins 24/25
-private let portAPinCfg24 = UnsafeMutablePointer<UInt8>(bitPattern: UInt(portABase2 + 0x40 + 24))!
-private let portAPinCfg25 = UnsafeMutablePointer<UInt8>(bitPattern: UInt(portABase2 + 0x40 + 25))!
+private let pmuxPair2425 = 12 // PMUX register for pins 24/25
+private let pinUsbDm = 24
+private let pinUsbDp = 25
 private let pinCfgPmuxEn: UInt8 = 1 << 0
 private let pmuxFunctionG: UInt8 = 6
 
@@ -36,23 +36,22 @@ private let pmuxFunctionG: UInt8 = 6
 func dbg_trap(_ code: Int32)
 
 private func enableUsbClockAndPins() {
-    pmAhbMask.pointee |= pmAhbMaskUsb
-    pmApbBMask.pointee |= pmApbBMaskUsb
-    gclkClkCtrl16.pointee = clkCtrlIdUsb | clkCtrlGen0 | clkCtrlClkEn
+    pm.ahbmask.modify { $0.value |= pmAhbMaskUsb }
+    pm.apbbmask.modify { $0.value |= pmApbBMaskUsb }
+    gclk.clkctrl.write { $0.value = clkCtrlIdUsb | clkCtrlGen0 | clkCtrlClkEn }
 
     // TEMPORARY: read back the USB GCLK channel (select the channel by
     // writing its ID to CLKCTRL's low byte, then read the 16-bit register)
     // and trap with repeating 4-blink groups if CLKEN didn't stick.
-    let clkCtrl8 = UnsafeMutablePointer<UInt8>(bitPattern: UInt(0x4000_0C02))!
-    clkCtrl8.pointee = UInt8(clkCtrlIdUsb)
-    if (gclkClkCtrl16.pointee & clkCtrlClkEn) == 0 {
+    gclk.clkctrlId.write { $0.value = UInt8(clkCtrlIdUsb) }
+    if (gclk.clkctrl.read().value & clkCtrlClkEn) == 0 {
         dbg_trap(4)
     }
 
     // PA24 = DM, PA25 = DP, both muxed to function G (USB).
-    portAPmux12.pointee = pmuxFunctionG | (pmuxFunctionG << 4)
-    portAPinCfg24.pointee = pinCfgPmuxEn
-    portAPinCfg25.pointee = pinCfgPmuxEn
+    gpio.port.pmux[pmuxPair2425].write { $0.value = pmuxFunctionG | (pmuxFunctionG << 4) }
+    gpio.port.pincfg[pinUsbDm].write { $0.value = pinCfgPmuxEn }
+    gpio.port.pincfg[pinUsbDp].write { $0.value = pinCfgPmuxEn }
 }
 
 @_extern(c, "tusb_rhport_init")
@@ -89,15 +88,20 @@ func tusb_int_handler(_ rhport: UInt8, _ inIsr: Bool)
 // at +0x107: bit0=TRCPT0, bit1=TRCPT1, bit4=RXSTP (a SETUP packet actually
 // reached EP0 — the key signal for "did enumeration even start"). Capped
 // at 20 logged entries so a genuine storm doesn't flood the UART forever.
-private let usbIntFlag = UnsafeMutablePointer<UInt8>(bitPattern: UInt(0x4100_501C))!
-private let usbEp0IntFlag = UnsafeMutablePointer<UInt8>(bitPattern: UInt(0x4100_5107))!
+@RegisterBlock
+struct SAMD21USBDevice {
+    @RegisterBlock(offset: 0x01C) var intflag: Register<MMIOByte>
+    @RegisterBlock(offset: 0x107) var ep0Intflag: Register<MMIOByte>
+}
+
+private let usbDevice = SAMD21USBDevice(unsafeAddress: 0x4100_5000)
 private var usbIsrHitCount: UInt32 = 0
 
-@_cdecl("USB_Handler")
+@c
 func USB_Handler() {
     usbIsrHitCount &+= 1
-    let intFlags = usbIntFlag.pointee
-    let ep0Flags = usbEp0IntFlag.pointee
+    let intFlags = usbDevice.intflag.read().value
+    let ep0Flags = usbDevice.ep0Intflag.read().value
     if usbIsrHitCount <= 20 {
         uartDebugWriteHex("USB IRQ #\(usbIsrHitCount) INTFLAG", UInt32(intFlags))
         uartDebugWriteHex("         EP0 INTFLAG", UInt32(ep0Flags))
@@ -124,25 +128,30 @@ func init_wired_link() {
     dbg_blink(7)                 // TEMPORARY: full USB init reported success
 }
 
-// Pump TinyUSB. Called every scan tick from platform_glue.c's vTaskDelay —
-// a real Swift/C boundary crossing, hence @_cdecl.
-@_cdecl("kb_usb_task")
+// Pump TinyUSB. Called every scan tick from platform_glue.c's smk_platform_poll —
+// a real Swift/C boundary crossing, hence @c.
+@c
 func kb_usb_task() {
     tud_task_ext(UInt32.max, false)
     smk_keymap_usb_service()
 }
 
 // Send a standard 8-byte boot-keyboard report: [modifier][reserved][6 keys].
-func send_wired_report(_ modifier: UInt8, _ keys: UnsafePointer<UInt8>) {
-    guard tud_hid_n_ready(0) else { return }
-    _ = tud_hid_n_keyboard_report(0, 0, modifier, keys)
+/// `false` when the IN endpoint is busy or TinyUSB refused the report; the
+/// scan loop then offers the then-current report again on the next scan
+/// instead of recording it as sent.
+func send_wired_report(_ modifier: UInt8, _ keys: UnsafePointer<UInt8>) -> Bool {
+    guard tud_hid_n_ready(0) else { return false }
+    return tud_hid_n_keyboard_report(0, 0, modifier, keys)
 }
 
 // TEMPORARY bring-up probe: exercises the Swift heap (array allocation)
 // and String→C-string conversion — the exact machinery the first kb_log()
 // call in app_main_swift needs — in isolation, between LED markers in
-// platform_glue.c's main(). Remove once USB enumeration works.
-@_cdecl("smk_debug_probe")
+// platform_glue.c's main(). Remove once USB enumeration works. The heap
+// array below is the point of the probe, so it is deliberately not an
+// InlineArray.
+@c
 func smk_debug_probe() -> Int32 {
     var arr = [UInt8](repeating: 0, count: 64)
     arr[1] = 42
@@ -154,10 +163,24 @@ func smk_debug_probe() -> Int32 {
 // TinyUSB requires this under CFG_TUSB_OS == OPT_OS_NONE — uncalibrated
 // per-call counter, NOT a real millisecond clock (same status as the
 // stm32f4/nrf52840 ports; a real SysTick-based clock is future work).
-private var s_millisCounter: UInt32 = 0
-
-@_cdecl("tusb_time_millis_api")
+// A real millisecond clock now: the shared SysTick clock
+// (ports/common/SysTickClock.swift, started from main()).
+@c
 func tusb_time_millis_api() -> UInt32 {
-    s_millisCounter &+= 1
-    return s_millisCounter
+    smk_now_ms()
 }
+
+struct UsbHidTransport: HIDTransport {
+    func send(_ report: borrowing HIDReport) -> Bool {
+        let modifier = report.modifier
+        return report.withKeyBytes { send_wired_report(modifier, $0) }
+    }
+}
+
+func makeWiredTransport() -> (any HIDTransport)? {
+    init_wired_link()
+    return UsbHidTransport()
+}
+
+// No radio on this board: no BLE transport.
+func makeBleTransport() -> (any HIDTransport)? { nil }

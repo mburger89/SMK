@@ -33,7 +33,7 @@ let hostTestsOnly = ProcessInfo.processInfo.environment["SMK_HOST_TESTS_ONLY"] !
 
 var packageDependencies: [Package.Dependency] = []
 if !hostTestsOnly {
-    packageDependencies.append(.package(url: "https://github.com/apple/swift-mmio", branch: "main"))
+    packageDependencies.append(.package(path: "third_party/swift-mmio"))
 }
 
 var packageTargets: [Target] = [
@@ -126,7 +126,10 @@ if !hostTestsOnly {
 
 let package = Package(
     name: "smk",
-    platforms: [.macOS(.v15)],
+    // macOS 26: InlineArray/Span (SMKCore's KeyBitset and later buffers)
+    // carry macOS 26 availability on the host. String form because
+    // `.v26` needs swift-tools-version 6.2.
+    platforms: [.macOS("26.0")],
     products: hostTestsOnly ? [] : [
         .executable(name: "SMK", targets: ["smk"])
     ],

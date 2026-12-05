@@ -1,0 +1,89 @@
+# Disassembly checks run by tools/build_all.sh --check-polls. One entry per line:
+#
+#   target:function[#N]      `function` must contain at least N (default 1)
+#                            distinct real loops, counted by tools/poll_loops.awk:
+#                            a backward conditional branch, or a backward plain
+#                            `b`/`j` whose target walks forward to a conditional
+#                            branch (a jump to a shared return block is no loop).
+#                            Use for every swift-mmio poll loop. Set #N to the
+#                            number of loops the function really has when it has
+#                            several, so deleting one of them fails the entry.
+#                            Self-test of the counter: tools/poll_check_fixtures/run.sh.
+#   target:function>callee   `function` must contain a call or tail call to
+#                            `callee` (matched by address, so mangled `$e...`
+#                            names work on ARM too). Use where the thing that
+#                            must survive is a call, e.g. the matrix settle
+#                            delay in KeyMatrix.scan.
+#
+# Names are the ELF symbol names exactly as `nm` prints them.
+# KeyMatrix.scan must call smkSettleDelay (all 11 targets):
+esp32c6:$e9smk_swift9KeyMatrixV4scanAA0C6BitsetVyF>$e9smk_swift0A11SettleDelayyyF
+feather_nrf52840:$e9smk_swift9KeyMatrixV4scanAA0C6BitsetVyF>$e9smk_swift0A11SettleDelayyyF
+nrf52840dk:$e9smk_swift9KeyMatrixV4scanAA0C6BitsetVyF>$e9smk_swift0A11SettleDelayyyF
+pico2:$e10smk_rp20409KeyMatrixV4scanAA0C6BitsetVyF>$e10smk_rp20400A11SettleDelayyyF
+pico2_w:$e10smk_rp20409KeyMatrixV4scanAA0C6BitsetVyF>$e10smk_rp20400A11SettleDelayyyF
+pico:$e10smk_rp20409KeyMatrixV4scanAA0C6BitsetVyF>$e10smk_rp20400A11SettleDelayyyF
+pico_w:$e10smk_rp20409KeyMatrixV4scanAA0C6BitsetVyF>$e10smk_rp20400A11SettleDelayyyF
+samd21:$e9smk_swift9KeyMatrixV4scanAA0C6BitsetVyF>$e9smk_swift0A11SettleDelayyyF
+smk_kbd_rp2040:$e10smk_rp20409KeyMatrixV4scanAA0C6BitsetVyF>$e10smk_rp20400A11SettleDelayyyF
+stm32f4:$e9smk_swift9KeyMatrixV4scanAA0C6BitsetVyF>$e9smk_swift0A11SettleDelayyyF
+stm32wb:$e9smk_swift9KeyMatrixV4scanAA0C6BitsetVyF>$e9smk_swift0A11SettleDelayyyF
+# smkSettleDelay itself: an SDK microsecond delay call, or a surviving loop.
+esp32c6:$e9smk_swift0A11SettleDelayyyF>esp_rom_delay_us
+pico2:$e10smk_rp20400A11SettleDelayyyF>busy_wait_us_32
+pico2_w:$e10smk_rp20400A11SettleDelayyyF>busy_wait_us_32
+pico:$e10smk_rp20400A11SettleDelayyyF>busy_wait_us_32
+pico_w:$e10smk_rp20400A11SettleDelayyyF>busy_wait_us_32
+smk_kbd_rp2040:$e10smk_rp20400A11SettleDelayyyF>busy_wait_us_32
+feather_nrf52840:$e9smk_swift0A11SettleDelayyyF
+nrf52840dk:$e9smk_swift0A11SettleDelayyyF
+samd21:$e9smk_swift0A11SettleDelayyyF
+stm32f4:$e9smk_swift0A11SettleDelayyyF
+stm32wb:$e9smk_swift0A11SettleDelayyyF
+# Register poll loops:
+feather_nrf52840:smk_nrf_nvmc_wait_ready
+nrf52840dk:smk_nrf_nvmc_wait_ready
+# The MPSL-timeslot flash wait must keep its loop and its call to mpsl_low_priority_process
+# (the BLOCKED/CANCELLED/IDLE signals only arrive through it).
+nrf52840dk:smk_nrf_flash_sync_wait
+nrf52840dk:smk_nrf_flash_sync_wait>mpsl_low_priority_process
+samd21:$e9smk_swift11uartPutChar33_C0237CF54CB90E34A3F222823F4AC252LLyys5UInt8VF
+samd21:$e9smk_swift13uartDebugInityyF#2
+samd21:smk_clock_init#6
+samd21:smk_samd21_nvm_wait_ready
+stm32f4:smk_clock_init#3
+stm32f4:smk_stm32f4_flash_wait_idle
+stm32wb:smk_clock_init#4
+stm32wb:smk_enable_lse_and_rf_wakeup_clock#2
+stm32wb:smk_stm32wb_flash_wait_idle
+stm32wb:smk_stm32wb_flash_wait_not_suspended
+stm32wb:smk_stm32wb_hsem_lock
+stm32wb:shci_cmd_resp_wait
+# The scan pacer's spin until the period has elapsed (ports/common/ScanIdle.swift),
+# all ten ARM gate targets. ScanPacer.remainingUs inlines into it; the loop must survive.
+feather_nrf52840:smk_scan_idle
+nrf52840dk:smk_scan_idle
+pico2:smk_scan_idle
+pico2_w:smk_scan_idle
+pico:smk_scan_idle
+pico_w:smk_scan_idle
+samd21:smk_scan_idle
+smk_kbd_rp2040:smk_scan_idle
+stm32f4:smk_scan_idle
+stm32wb:smk_scan_idle
+# ESP32-C6 paces with the FreeRTOS delay-until call (Sources/smk/SmkConfig.swift).
+esp32c6:smk_scan_idle>xTaskDelayUntil
+# smk_now_us's consistent-read retry loop (ports/common/SysTickClock.swift; the
+# SysTick ports only -- RP2040 and ESP32-C6 read their SDK timer once).
+feather_nrf52840:smk_now_us#2
+nrf52840dk:smk_now_us#2
+samd21:smk_now_us
+stm32f4:smk_now_us#2
+stm32wb:smk_now_us#2
+# IdleProbe.anyKeyPressed must call smkSettleDelay. It only exists in the idle-scan overlay build
+# (tools/sdkconfig.battery_idle), which --check-polls builds into build_gate/esp32c6_idle.
+esp32c6_idle:$e9smk_swift9IdleProbeV13anyKeyPressed16leaveColumnsHighS2b_tF>$e9smk_swift0A11SettleDelayyyF
+# smk_stack_guard_seed's bounded RNG waits (nRF52840 VALRDY, STM32WB DRDY), ports/<port>/StackGuardSeed.swift.
+feather_nrf52840:smk_stack_guard_seed#2
+nrf52840dk:smk_stack_guard_seed#2
+stm32wb:smk_stack_guard_seed

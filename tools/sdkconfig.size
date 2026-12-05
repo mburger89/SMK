@@ -1,0 +1,23 @@
+# esp32c6 size overlay. NOT part of the default build: every line here needs the real smk_kbd board
+# to prove safe, so it is opt-in (see docs/superpowers/specs/2026-11-16-flash-ram-cuts-design.md,
+# Z2 and section 7 for the hardware checklist). The spec's Step 6b (Swift .data.rel.ro in flash via
+# main/linker.lf) is NOT here: IDF's generated script places .dram0.data before .flash.rodata and
+# its catch-all `*(.data .data.*)` claims .data.rel.ro first, so a linker.lf mapping is inert
+# (verified in the map: the 0x348 B stayed in DRAM). Build with:
+#   SDKCONFIG_DEFAULTS="sdkconfig.defaults;tools/sdkconfig.size" idf.py build
+# or, hermetically, as the gate's informational row:
+#   idf.py -B build_gate/esp32c6_size -DIDF_TARGET=esp32c6 -DSDKCONFIG=$PWD/build_gate/esp32c6_size/sdkconfig \
+#       -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;tools/sdkconfig.size" build
+# Delete a stale root ./sdkconfig first when building outside the gate.
+
+# IDF components at -Os instead of -Og.
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+# Assertions still abort(); only the expression/file strings go. Panic output stays on.
+CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_SILENT=y
+# esp_err_to_name() table. ESP_ERROR_CHECK messages show numeric codes instead of names.
+# CONFIG_ESP_ERR_TO_NAME_LOOKUP is not set
+# Peripheral-only keyboard: no scanning/central/GATT client (esp_hidh/nimble_hidh are not linked).
+# If esp_hid fails to build or link with central off, revert this pair and keep the rest.
+# CONFIG_BT_NIMBLE_ROLE_CENTRAL is not set
+# CONFIG_BT_NIMBLE_ROLE_OBSERVER is not set
+# CONFIG_BT_NIMBLE_PRINT_ERR_NAME is not set

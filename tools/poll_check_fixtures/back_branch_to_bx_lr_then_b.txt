@@ -1,0 +1,12 @@
+# need: 1
+# expect: FAIL
+# hand-written Thumb: backward b.n into a block that falls to another unconditional b.n (a jump chain to
+# the epilogue), after a call. Neither the call nor the unconditional hop is a conditional branch.
+ 4000:	push	{r4, lr}
+ 4002:	bl	5000 <helper>
+ 4006:	b.n	400c <f+0xc>
+ 4008:	movs	r0, #1
+ 400a:	b.n	4010 <f+0x10>
+ 400c:	adds	r0, #1
+ 400e:	b.n	4008 <f+0x8>
+ 4010:	pop	{r4, pc}

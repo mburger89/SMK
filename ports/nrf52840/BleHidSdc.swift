@@ -142,7 +142,8 @@ private func sdcTransportSendPacket(_ packetType: UInt8, _ packet: UnsafeMutable
     return err == 0 ? 0 : -1
 }
 
-private let sdcTransportNameBytes: [UInt8] = Array("sdc".utf8) + [0]
+// "sdc" + NUL, spelled as bytes: no String.utf8 on the shipped path.
+private let sdcTransportNameBytes: [UInt8] = [0x73, 0x64, 0x63, 0x00]
 
 private var sdcTransport = HciTransportVtable(
     name: nil, // permanent copy installed by init (see below)
@@ -157,11 +158,11 @@ private var sdcRandSource = SdcRandSource(randPoll: smk_sdc_rand_poll)
 
 // HCI_MSG_BUFFER_MAX_SIZE (sdc_hci.h): HCI_CMD_MAX_SIZE(255) +
 // HCI_CMD_HEADER_SIZE(3) = 258.
-private var sdcMsgBuf = [UInt8](repeating: 0, count: 258)
+private var sdcMsgBuf = InlineArray<258, UInt8>(repeating: 0)
 
 // Drains any pending event/data from SDC and forwards it to BTstack — the
 // "read" half of this transport (send_packet above is the "write" half).
-// Called every scan tick from platform_glue.c's vTaskDelay (hence @_cdecl),
+// Called every scan tick from platform_glue.c's smk_platform_poll (hence @c),
 // same cooperative-polling style as mpsl_glue_poll()/kb_usb_task().
 //
 // hci_internal_msg_get (NOT bare sdc_hci_get) is load-bearing — Critical #1:
@@ -170,9 +171,10 @@ private var sdcMsgBuf = [UInt8](repeating: 0, count: 258)
 // through to sdc_hci_get; bare sdc_hci_get would stall BTstack's init state
 // machine forever and wedge hci_internal_cmd_put with -NRF_EPERM. See the C
 // original's git history for the full analysis.
-@_cdecl("sdc_transport_poll")
+@c
 func sdc_transport_poll() {
-    sdcMsgBuf.withUnsafeMutableBufferPointer { buf in
+    var msgSpan = sdcMsgBuf.mutableSpan
+    msgSpan.withUnsafeMutableBufferPointer { buf in
         let base = buf.baseAddress!
         var msgType: UInt8 = 0 // zero-init: cheap insurance for the enum-width hazard
         while hci_internal_msg_get(base, &msgType) == 0 {
@@ -198,7 +200,7 @@ func sdc_transport_poll() {
 private let sdcMemBufferSize = 3600
 private var sdcMemBuffer: UnsafeMutableRawPointer? = nil
 
-@_cdecl("init_ble_hid")
+@c(init_ble_hid)
 func initBleHidSdc() {
     // Critical #3: BTstack's memory pools stay NULL forever unless this is
     // called — first, before anything else touches BTstack.
@@ -207,8 +209,15 @@ func initBleHidSdc() {
     // Critical #2: hci.c registers timers/data sources against whatever run
     // loop btstack_run_loop_init() configured — must precede hci_init().
     // btstack_run_loop_embedded_execute_once() is pumped every tick from
-    // platform_glue.c's vTaskDelay, alongside sdc_transport_poll() above.
+    // platform_glue.c's smk_platform_poll, alongside sdc_transport_poll() above.
     btstack_run_loop_init(btstack_run_loop_embedded_get_instance())
+
+    // Persistent LE bonds (nrf52840dk): install BTstack's flash-bank TLV
+    // before hci_init, hence before sm_init. Its scrub and boot-time spare-bank
+    // erase run through the MPSL timeslot path (MPSL is up since main()).
+    #if !SMK_BOARD_FEATHER_NRF52840
+    smk_bond_storage_init()
+    #endif
 
     guard sdc_init(smk_sdc_fault_handler) == 0 else {
         smk_sdc_fault_handler(nil, 0) // spins forever

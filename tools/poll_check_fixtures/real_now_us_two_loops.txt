@@ -1,0 +1,46 @@
+# need: 2
+# expect: PASS
+# real stm32f4 smk_now_us (SysTick retry loop + CYCCNT fallback retry loop)
+ 800a0c4:	push	{r4, r5, r6, lr}
+ 800a0c6:	ldr	r0, [pc, #100]	@ (800a12c <smk_now_us+0x68>)
+ 800a0c8:	ldr	r3, [pc, #80]	@ (800a11c <smk_now_us+0x58>)
+ 800a0ca:	add	r0, pc
+ 800a0cc:	ldr	r1, [r0, #12]
+ 800a0ce:	ldr	r2, [r0, #4]
+ 800a0d0:	ldr	r5, [r0, #8]
+ 800a0d2:	ldr	r4, [r3, #0]
+ 800a0d4:	ldr	r6, [r0, #12]
+ 800a0d6:	cmp	r1, r6
+ 800a0d8:	bne.n	800a0cc <smk_now_us+0x8>
+ 800a0da:	cbz	r5, 800a0e6 <smk_now_us+0x22>
+ 800a0dc:	subs	r0, r4, r2
+ 800a0de:	movs	r2, #96	@ 0x60
+ 800a0e0:	udiv	r0, r0, r2
+ 800a0e4:	b.n	800a112 <smk_now_us+0x4e>
+ 800a0e6:	ldr	r4, [pc, #56]	@ (800a120 <smk_now_us+0x5c>)
+ 800a0e8:	ldr	r5, [pc, #56]	@ (800a124 <smk_now_us+0x60>)
+ 800a0ea:	ldr	r1, [r0, #12]
+ 800a0ec:	ldr	r3, [r4, #0]
+ 800a0ee:	ldr	r2, [r5, #0]
+ 800a0f0:	ldr	r6, [r0, #12]
+ 800a0f2:	cmp	r1, r6
+ 800a0f4:	bne.n	800a0ea <smk_now_us+0x26>
+ 800a0f6:	ldr	r0, [pc, #48]	@ (800a128 <smk_now_us+0x64>)
+ 800a0f8:	movs	r4, #96	@ 0x60
+ 800a0fa:	movw	r5, #47999	@ 0xbb7f
+ 800a0fe:	subs	r0, r0, r3
+ 800a100:	udiv	r0, r0, r4
+ 800a104:	movs	r4, #0
+ 800a106:	cmp	r3, r5
+ 800a108:	it	hi
+ 800a10a:	movhi	r4, #1
+ 800a10c:	and.w	r2, r4, r2, lsr #26
+ 800a110:	add	r1, r2
+ 800a112:	mov.w	r2, #1000	@ 0x3e8
+ 800a116:	mla	r0, r1, r2, r0
+ 800a11a:	pop	{r4, r5, r6, pc}
+ 800a11c:	.word	0xe0001004
+ 800a120:	.word	0xe000e018
+ 800a124:	.word	0xe000ed04
+ 800a128:	.word	0x00017700
+ 800a12c:	.word	0x17ff6022

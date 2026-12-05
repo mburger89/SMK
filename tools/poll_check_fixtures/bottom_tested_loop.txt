@@ -1,0 +1,9 @@
+# need: 1
+# expect: PASS
+# hand-written Thumb: bottom-tested loop closed by a conditional backward branch, a call inside the body.
+ 2000:	push	{r4, lr}
+ 2002:	bl	3000 <helper>
+ 2006:	ldr	r2, [r0, #28]
+ 2008:	lsls	r2, r2, #31
+ 200a:	bne.n	2002 <poll+0x2>
+ 200c:	pop	{r4, pc}

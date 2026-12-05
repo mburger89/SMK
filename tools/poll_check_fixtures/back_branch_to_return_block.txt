@@ -1,0 +1,10 @@
+# need: 1
+# expect: FAIL
+# hand-written Thumb: no loop. The only backward branch is a plain b.n to a shared return block (pop {..pc}).
+ 3000:	push	{r4, lr}
+ 3002:	cmp	r0, #0
+ 3004:	bne.n	300c <f+0xc>
+ 3006:	movs	r0, #1
+ 3008:	pop	{r4, pc}
+ 300a:	movs	r0, #2
+ 300c:	b.n	3008 <f+0x8>

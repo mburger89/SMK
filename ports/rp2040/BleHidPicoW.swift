@@ -30,15 +30,9 @@ func init_ble_hid() {
     smk_ble_hid_gatt_setup()
 }
 
-#else // !SMK_ENABLE_BLE — plain Pico / Pico 2 (no CYW43 radio): no-op
-      // stubs, matching the deleted ble_hid.c's own #else branch so the
-      // shared scan loop (Main.swift) links and runs USB-only.
+#else // !SMK_ENABLE_BLE — plain Pico / Pico 2 (no CYW43 radio): no BLE
+      // transport, so the shared scan loop (Main.swift) runs USB-only.
 
-func init_ble_hid() {}
-
-func send_keyboard_report(_ modifier: UInt8, _ keys: UnsafePointer<UInt8>) {
-    _ = modifier
-    _ = keys
-}
+func makeBleTransport() -> (any HIDTransport)? { nil }
 
 #endif // SMK_ENABLE_BLE

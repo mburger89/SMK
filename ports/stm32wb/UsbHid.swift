@@ -14,25 +14,19 @@
 // stm32wb55xx.h (`GPIOA_BASE == IOPORT_BASE == AHB2PERIBH_BASE + 0`,
 // `AHB2PERIPH_BASE == PERIPH_BASE + 0x08000000UL`). Register layout
 // (MODER at 0x00, AFRH at 0x24) is identical to F4's GPIO_TypeDef.
-private let gpioaBase: UInt32 = 0x4800_0000
-private let gpioaModer = UnsafeMutablePointer<UInt32>(bitPattern: UInt(gpioaBase + 0x00))!
-private let gpioaAfrh = UnsafeMutablePointer<UInt32>(bitPattern: UInt(gpioaBase + 0x24))!
+// Accessed through GPIORegisters.swift's swift-mmio GPIOPort block.
+private let gpioa = GPIOPort(unsafeAddress: 0x4800_0000)
 
-// RCC: base AHB4PERIPH_BASE (0x5800_0000) — same base ports/stm32wb/ClockInit.swift
-// already uses (that file's own `rccBase`/`rccApb1Enr1` are file-private,
-// so redeclared here). AHB2ENR (GPIOA clock gate) lives at offset 0x4C,
-// confirmed via stm32wb55xx.h's RCC_TypeDef (`AHB2ENR`, "Address offset:
-// 0x4C"); APB1ENR1 (USB peripheral clock gate) at offset 0x58, matching
-// ClockInit.swift's own CRSEN use of the same register.
-private let rccBase: UInt32 = 0x5800_0000
-private let rccAhb2Enr = UnsafeMutablePointer<UInt32>(bitPattern: UInt(rccBase + 0x4C))!
-private let rccApb1Enr1 = UnsafeMutablePointer<UInt32>(bitPattern: UInt(rccBase + 0x58))!
-private let rccAhb2EnrGpioaEn: UInt32 = 1 << 0 // RCC_AHB2ENR_GPIOAEN_Pos, confirmed in stm32wb55xx.h
-private let rccApb1Enr1UsbEn: UInt32 = 1 << 26 // RCC_APB1ENR1_USBEN_Pos, confirmed in stm32wb55xx.h
+// RCC: the shared swift-mmio `rcc` block declared in ClockInit.swift (base
+// AHB4PERIPH_BASE, 0x5800_0000). AHB2ENR (GPIOA clock gate) lives at offset
+// 0x4C, confirmed via stm32wb55xx.h's RCC_TypeDef (`AHB2ENR`, "Address
+// offset: 0x4C"), GPIOAEN bit 0 (RCC_AHB2ENR_GPIOAEN_Pos); APB1ENR1 (USB
+// peripheral clock gate) at offset 0x58, USBEN bit 26
+// (RCC_APB1ENR1_USBEN_Pos), matching ClockInit.swift's own CRSEN use of the
+// same register.
 
-// PWR: base AHB4PERIPH_BASE + 0x400 (same base ports/stm32wb/ClockInit.swift
-// uses; its own pwrBase is file-private, so redeclared here). CR2 is at
-// offset 0x04 — confirmed by reading cmsis-device-wb's stm32wb55xx.h
+// PWR: the shared swift-mmio `pwr` block declared in ClockInit.swift (base
+// AHB4PERIPH_BASE + 0x400). CR2 is at offset 0x04 — confirmed by reading cmsis-device-wb's stm32wb55xx.h
 // PWR_TypeDef directly (`CR1` 0x00, `CR2` 0x04, `CR3` 0x08, `CR4` 0x0C,
 // `SR1` 0x10, `SR2` 0x14), NOT assumed.
 //
@@ -43,9 +37,6 @@ private let rccApb1Enr1UsbEn: UInt32 = 1 << 26 // RCC_APB1ENR1_USBEN_Pos, confir
 // P-NUCLEO-WB55.Nucleo USB_Device examples set it (HAL_PWREx_EnableVddUSB())
 // before starting the device stack. A build-only pass cannot catch this;
 // it shows up only as "nothing appears on the host" on real hardware.
-private let pwrBase: UInt32 = 0x5800_0400
-private let pwrCr2 = UnsafeMutablePointer<UInt32>(bitPattern: UInt(pwrBase + 0x04))!
-private let pwrCr2Usv: UInt32 = 1 << 10
 
 private let afAlternateFunctionMode: UInt32 = 0b10
 private let af10: UInt32 = 0b1010 // GPIO_AF10_USB, confirmed against ST's own P-NUCLEO-WB55.Nucleo HID_Standalone example (usbd_conf.c's HAL_PCD_MspInit)
@@ -66,20 +57,20 @@ private let af10: UInt32 = 0b1010 // GPIO_AF10_USB, confirmed against ST's own P
 // ports/stm32wb/ClockInit.swift's smk_clock_init(), called before
 // app_main_swift() — not redone here.
 private func enableUsbClockAndPins() {
-    rccAhb2Enr.pointee |= rccAhb2EnrGpioaEn
-    rccApb1Enr1.pointee |= rccApb1Enr1UsbEn
+    rcc.ahb2enr.modify { $0.gpioaen = true }
+    rcc.apb1enr1.modify { $0.usben = true }
 
     // Validate the USB supply (VDDUSB) — resets to isolated, see above.
-    pwrCr2.pointee |= pwrCr2Usv
+    pwr.cr2.modify { $0.usv = true }
 
     // PA11 = USB_DM, PA12 = USB_DP, both alternate-function mode, AF10.
     let moderMask: UInt32 = (0b11 << 22) | (0b11 << 24)
     let moderValue: UInt32 = (afAlternateFunctionMode << 22) | (afAlternateFunctionMode << 24)
-    gpioaModer.pointee = (gpioaModer.pointee & ~moderMask) | moderValue
+    gpioa.moder.modify { $0.value = ($0.value & ~moderMask) | moderValue }
 
     let afrhMask: UInt32 = (0b1111 << 12) | (0b1111 << 16)
     let afrhValue: UInt32 = (af10 << 12) | (af10 << 16)
-    gpioaAfrh.pointee = (gpioaAfrh.pointee & ~afrhMask) | afrhValue
+    gpioa.afrh.modify { $0.value = ($0.value & ~afrhMask) | afrhValue }
 }
 
 @_extern(c, "tusb_rhport_init")
@@ -116,12 +107,12 @@ func smk_keymap_usb_service()
 @_extern(c, "tusb_int_handler")
 func tusb_int_handler(_ rhport: UInt8, _ inIsr: Bool)
 
-@_cdecl("USB_HP_IRQHandler")
+@c
 func USB_HP_IRQHandler() {
     tusb_int_handler(0, true)
 }
 
-@_cdecl("USB_LP_IRQHandler")
+@c
 func USB_LP_IRQHandler() {
     tusb_int_handler(0, true)
 }
@@ -131,31 +122,45 @@ func init_wired_link() {
     _ = tusb_rhport_init(0, nil)
 }
 
-// Pump TinyUSB. Called every scan tick from platform_glue.c's vTaskDelay
+// Pump TinyUSB. Called every scan tick from platform_glue.c's smk_platform_poll
 // via its own `extern void kb_usb_task(void);` declaration — a real
-// Swift/C boundary crossing, so @_cdecl (unlike init_wired_link/
+// Swift/C boundary crossing, so @c (unlike init_wired_link/
 // send_wired_report below, called only from Main.swift, plain Swift-to-
 // Swift same-module resolution).
-@_cdecl("kb_usb_task")
+@c
 func kb_usb_task() {
     tud_task_ext(UInt32.max, false) // wait-forever, not-in-ISR
     smk_keymap_usb_service()
 }
 
 // Send a standard 8-byte boot-keyboard report: [modifier][reserved][6 keys].
-func send_wired_report(_ modifier: UInt8, _ keys: UnsafePointer<UInt8>) {
-    guard tud_hid_n_ready(0) else { return }
-    _ = tud_hid_n_keyboard_report(0, 0, modifier, keys)
+/// `false` when the IN endpoint is busy or TinyUSB refused the report; the
+/// scan loop then offers the then-current report again on the next scan
+/// instead of recording it as sent.
+func send_wired_report(_ modifier: UInt8, _ keys: UnsafePointer<UInt8>) -> Bool {
+    guard tud_hid_n_ready(0) else { return false }
+    return tud_hid_n_keyboard_report(0, 0, modifier, keys)
 }
 
 // TinyUSB requires this when CFG_TUSB_OS == OPT_OS_NONE (no RTOS) — same
 // requirement ports/stm32f4/UsbHid.swift's tusb_time_millis_api already
 // documents (verified against the vendored tusb.c). Uncalibrated per-call
 // counter, NOT a real millisecond clock — no hardware timer wired up yet.
-private var s_millisCounter: UInt32 = 0
-
-@_cdecl("tusb_time_millis_api")
+// A real millisecond clock now: the shared SysTick clock
+// (ports/common/SysTickClock.swift, started from main()).
+@c
 func tusb_time_millis_api() -> UInt32 {
-    s_millisCounter &+= 1
-    return s_millisCounter
+    smk_now_ms()
+}
+
+struct UsbHidTransport: HIDTransport {
+    func send(_ report: borrowing HIDReport) -> Bool {
+        let modifier = report.modifier
+        return report.withKeyBytes { send_wired_report(modifier, $0) }
+    }
+}
+
+func makeWiredTransport() -> (any HIDTransport)? {
+    init_wired_link()
+    return UsbHidTransport()
 }

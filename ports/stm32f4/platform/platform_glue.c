@@ -4,12 +4,12 @@
 // Embedded-Swift linker stubs.
 //
 // This is a build-only pass — no hardware exists for this board yet. kb_log
-// and vTaskDelay below are placeholders, same status as
+// below is a placeholder, same status as
 // ports/nrf52840/platform/platform_glue.c's:
 //   - kb_log: no-op. Real firmware should route this to a UART once one is
 //     selected during hardware bring-up.
-//   - vTaskDelay: busy-loop only. Real timing should come from a hardware
-//     timer (e.g. SysTick) once one is set up — not done in this pass.
+//   - pacing is no longer here: smk_scan_idle in ports/common/ScanIdle.swift
+//     (SysTick clock), with smk_platform_poll below as its service pass.
 //
 // posix_memalign/_init are needed even for the Task 1 smoke test, not just
 // the full app: Swift's Embedded runtime (swift_allocObject/
@@ -25,6 +25,9 @@
 #include <stdint.h>
 
 extern void smk_clock_init(void); // RCC/PLL bring-up (Task 2, ports/stm32f4/ClockInit.swift)
+extern void smk_systick_start(void); // SysTick 1 ms clock (ports/common/SysTickClock.swift)
+extern uint32_t smk_stack_guard_seed(void); // Swift: ports/stm32f4/StackGuardSeed.swift
+extern uintptr_t __stack_chk_guard; // newlib-nano's .bss canary word (see ports/common/StackGuard.swift)
 extern void app_main_swift(void); // shared entry point (Sources/smk/Main.swift)
 extern void kb_usb_task(void);    // pumps TinyUSB (Task 5, ports/stm32f4/UsbHid.swift)
 
@@ -33,16 +36,14 @@ void kb_log(const char *msg) {
     (void)msg;
 }
 
-// --- Cooperative delay shim ----------------------------------------------
-// The shared scan loop calls vTaskDelay(1) once per tick. Placeholder
-// busy-loop only (no calibrated timer yet) — real timing should use a
-// hardware timer once hardware bring-up starts.
-void vTaskDelay(uint32_t ticks) {
+// --- Cooperative poll ------------------------------------------------------
+// Called once per scan by smk_scan_idle() (ports/common/ScanIdle.swift), which
+// then spins until the real 1 ms scan period (SysTick clock,
+// ports/common/SysTickClock.swift) has elapsed. This used to be vTaskDelay(),
+// an uncalibrated busy loop; pacing now lives in the Swift pacer. Only the
+// cooperative service calls remain here.
+void smk_platform_poll(void) {
     kb_usb_task();
-    if (ticks == 0) ticks = 1;
-    for (volatile uint32_t i = 0; i < ticks * 100000u; i++) {
-        __asm__ volatile("nop");
-    }
 }
 
 // --- Connection-mode config ------------------------------------------------
@@ -51,20 +52,14 @@ void vTaskDelay(uint32_t ticks) {
 int smk_has_wired_bridge(void) { return 1; }
 int smk_default_mode_is_wired(void) { return 1; }
 
-// --- BLE HID stub (out of scope this pass, see the design spec's Future Work) ---
-// Sources/smk/Main.swift calls these unconditionally regardless of board.
-void init_ble_hid(void) {
-    // Stub — BLE is a future STM32WB cycle, not this one.
-}
-
-void send_keyboard_report(uint8_t modifier, uint8_t *keycodes) {
-    (void)modifier;
-    (void)keycodes;
-}
-
 // --- Entry point -----------------------------------------------------------
 int main(void) {
     smk_clock_init(); // RCC/PLL bring-up before anything else (Task 2)
+    // Seed the stack-protector canary. The Swift entropy reader is an ordinary
+    // call that has returned before the store, so no protected frame is live
+    // across the write; this main() is plain C (no -fstack-protector).
+    __stack_chk_guard = (uintptr_t)smk_stack_guard_seed();
+    smk_systick_start(); // real clock for the scan pacer; needs the final CPU clock
     app_main_swift();  // never returns (infinite scan loop)
     return 0;
 }

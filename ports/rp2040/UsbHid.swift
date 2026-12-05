@@ -39,15 +39,15 @@ func init_wired_link() {
     _ = tusb_rhport_init(0, nil)
 }
 
-// @_cdecl, not a plain function: at the point this task lands,
+// @c, not a plain function: at the point this task lands,
 // ports/rp2040/platform/platform_glue.c is still C and calls this directly
 // via its own `extern void kb_usb_task(void);` — a real Swift/C boundary
-// crossing. Once Task 3 ports platform_glue.c's vTaskDelay to Swift, this
-// becomes reachable as a same-module call too, but the @_cdecl attribute is
+// crossing. Once Task 3 ports platform_glue.c's smk_platform_poll to Swift, this
+// becomes reachable as a same-module call too, but the @c attribute is
 // harmless to leave in place (it just also exposes the C-linkage symbol,
 // unused from C at that point) — Task 3 does not need to (and should not)
 // remove it here.
-@_cdecl("kb_usb_task")
+@c
 func kb_usb_task() {
     tud_task_ext(UInt32.max, false) // wait-forever, not-in-ISR: same as tud_task()
     smk_keymap_usb_service()
@@ -55,7 +55,22 @@ func kb_usb_task() {
 
 // Send a standard 8-byte boot-keyboard report: [modifier][reserved][6 keys].
 // `keys` points to the 6 active keycodes (matches HIDReport.keys in Main.swift).
-func send_wired_report(_ modifier: UInt8, _ keys: UnsafePointer<UInt8>) {
-    guard tud_hid_n_ready(0) else { return }
-    _ = tud_hid_n_keyboard_report(0, 0, modifier, keys)
+/// `false` when the IN endpoint is busy or TinyUSB refused the report; the
+/// scan loop then offers the then-current report again on the next scan
+/// instead of recording it as sent.
+func send_wired_report(_ modifier: UInt8, _ keys: UnsafePointer<UInt8>) -> Bool {
+    guard tud_hid_n_ready(0) else { return false }
+    return tud_hid_n_keyboard_report(0, 0, modifier, keys)
+}
+
+struct UsbHidTransport: HIDTransport {
+    func send(_ report: borrowing HIDReport) -> Bool {
+        let modifier = report.modifier
+        return report.withKeyBytes { send_wired_report(modifier, $0) }
+    }
+}
+
+func makeWiredTransport() -> (any HIDTransport)? {
+    init_wired_link()
+    return UsbHidTransport()
 }

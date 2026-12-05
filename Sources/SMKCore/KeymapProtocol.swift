@@ -16,40 +16,30 @@ let smkKeymapOpCaps: UInt8 = 0x05
 let smkKeymapStatusOk: UInt8 = 0x00
 let smkKeymapStatusErr: UInt8 = 0x01
 
-// Real storage backends are all same-module Swift now: ESP32-C6
-// (Sources/smk/KeymapStoreNVS.swift, Task 5), RP2040
-// (ports/rp2040/KeymapStoreFlash.swift, Task 6), and nRF52840
-// (ports/nrf52840/KeymapStoreStub.swift, Task 7) each flat-compile their
-// definitions of smk_keymap_begin_write/write_chunk/commit/erase/load
-// alongside this file into one swiftc invocation per target, so no
-// `@_extern(c, ...)` declaration is needed here for any of them — declaring
-// one here as well as a real Swift definition in one of those files would
-// be a same-module redeclaration conflict.
-//
-// smk_keymap_erase is declared/defined separately in each of those same
-// per-target files (used there for the factory-reset-on-boot path in
-// Sources/smk/Main.swift); this file just reuses that same-module
-// definition.
+// Real storage backends are same-module Swift conformers of KeymapStorage
+// (NVSKeymapStorage in Sources/smk/KeymapStoreNVS.swift, FlashKeymapStore
+// over a per-port FlashBackend in ports/*/FlashBackend.swift); each flat-compiles alongside this file and
+// exports `platformKeymapStorage`.
 
-// Testable core of the dispatch logic. The five storage/capacity operations
-// are injected rather than called directly so host tests can substitute
-// fakes instead of linking against the real (still-C-backed) NVS/flash
-// storage functions declared above. This also makes the opcode/length-
+// Testable core of the dispatch logic. Storage is injected as an
+// `any KeymapStorage` so host tests can substitute a fake instead of the
+// real NVS/flash store. This also makes the opcode/length-
 // validation branching itself observable in isolation — e.g. a CHUNK packet
 // with chunk_len > smkKeymapPacketLen - 4 short-circuits to result = -1
-// without ever invoking `writeChunk`.
+// without ever invoking `writeChunk(offset:_:)`.
+//
+// `packet` and `response` are spans over the transport's fixed
+// smkKeymapPacketLen-byte buffers; `writeChunk` gets a span of exactly the
+// CHUNK's data bytes, so its count *is* the chunk length.
 //
 // `caps` reports (macroBytes, macroSlots, keymapMaxLen) — the real per-port
 // values a board has for macro storage and keymap payload size, so the
 // configurator's capacity meter can show actual numbers instead of its
 // conservative floor estimate.
 func smkKeymapDispatchPacket(
-    _ packet: UnsafePointer<UInt8>,
-    _ response: UnsafeMutablePointer<UInt8>,
-    beginWrite: (UInt16) -> Int32,
-    writeChunk: (UInt16, UnsafePointer<UInt8>, UInt16) -> Int32,
-    commit: (UInt32) -> Int32,
-    erase: () -> Void,
+    _ packet: Span<UInt8>,
+    _ response: inout MutableSpan<UInt8>,
+    storage: any KeymapStorage,
     caps: () -> (macroBytes: UInt16, macroSlots: UInt8, keymapMaxLen: UInt16)
 ) {
     for i in 0..<smkKeymapPacketLen { response[i] = 0 }
@@ -59,20 +49,20 @@ func smkKeymapDispatchPacket(
     switch opcode {
     case smkKeymapOpBegin:
         let totalLen = UInt16(packet[1]) | (UInt16(packet[2]) << 8)
-        result = beginWrite(totalLen)
+        result = storage.beginWrite(totalLength: totalLen)
     case smkKeymapOpChunk:
         let offset = UInt16(packet[1]) | (UInt16(packet[2]) << 8)
         let chunkLen = packet[3]
         if Int(chunkLen) > smkKeymapPacketLen - 4 {
             result = -1
         } else {
-            result = writeChunk(offset, packet + 4, UInt16(chunkLen))
+            result = storage.writeChunk(offset: offset, packet.extracting(4..<4 + Int(chunkLen)))
         }
     case smkKeymapOpCommit:
         let crc32 = UInt32(packet[1]) | (UInt32(packet[2]) << 8) | (UInt32(packet[3]) << 16) | (UInt32(packet[4]) << 24)
-        result = commit(crc32)
+        result = storage.commit(crc32: crc32)
     case smkKeymapOpErase:
-        erase()
+        storage.erase()
         result = 0
     case smkKeymapOpCaps:
         let (macroBytes, macroSlots, keymapMaxLen) = caps()
@@ -91,7 +81,7 @@ func smkKeymapDispatchPacket(
 }
 
 // The real values every port's `caps` closure supplies. Pulled out as a
-// plain, host-testable function (rather than inlined into the `@_cdecl`
+// plain, host-testable function (rather than inlined into the `@c`
 // wrapper below, which only compiles for embedded targets) so its values
 // are pinned by a test instead of only reviewed by eye.
 //
@@ -128,16 +118,18 @@ func smkKeymapRealCaps() -> (macroBytes: UInt16, macroSlots: UInt8, keymapMaxLen
 // ports/nrf52840/platform/usb_descriptors.c, and
 // ports/stm32f4/platform/usb_descriptors.c all call this directly from C
 // via smk_keymap_usb_service(); ble_helper.c's BLE Report ID 2 path calls
-// it too. The `@_cdecl` boundary is real even though the dispatch logic
+// it too. The `@c` boundary is real even though the dispatch logic
 // above now lives in Swift.
-@_cdecl("smk_keymap_dispatch_packet")
+//
+// Both C buffers are always smkKeymapPacketLen bytes (the transports'
+// fixed report size); the spans make that length explicit and
+// bounds-checked from here on.
+@c
 func smk_keymap_dispatch_packet(_ packet: UnsafePointer<UInt8>, _ response: UnsafeMutablePointer<UInt8>) {
+    var out = UnsafeMutableBufferPointer(start: response, count: smkKeymapPacketLen).mutableSpan
     smkKeymapDispatchPacket(
-        packet, response,
-        beginWrite: smk_keymap_begin_write,
-        writeChunk: smk_keymap_write_chunk,
-        commit: smk_keymap_commit,
-        erase: smk_keymap_erase,
+        UnsafeBufferPointer(start: packet, count: smkKeymapPacketLen).span, &out,
+        storage: platformKeymapStorage,
         caps: smkKeymapRealCaps
     )
 }

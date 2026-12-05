@@ -1,0 +1,39 @@
+# need: 1
+# expect: PASS
+# real pico smk_scan_idle: bottom-tested bgt.n spin on time_us_64
+10007c0c:	push	{r4, r5, r6, lr}
+10007c0e:	movs	r1, #0
+10007c10:	mvns	r0, r1
+10007c12:	bl	10002bec <tud_task_ext>
+10007c16:	bl	100003e4 <smk_keymap_usb_service>
+10007c1a:	ldr	r5, [pc, #60]	@ (10007c58 <smk_scan_idle+0x4c>)
+10007c1c:	add	r5, pc
+10007c1e:	ldrb	r0, [r5, #0]
+10007c20:	cmp	r0, #0
+10007c22:	ldr	r4, [pc, #56]	@ (10007c5c <smk_scan_idle+0x50>)
+10007c24:	add	r4, pc
+10007c26:	bne.n	10007c3a <smk_scan_idle+0x2e>
+10007c28:	movs	r0, #125	@ 0x7d
+10007c2a:	lsls	r6, r0, #3
+10007c2c:	bl	10000f6c <time_us_64>
+10007c30:	movs	r1, #1
+10007c32:	strb	r1, [r5, #0]
+10007c34:	adds	r0, r0, r6
+10007c36:	str	r6, [r4, #0]
+10007c38:	str	r0, [r4, #4]
+10007c3a:	bl	10000f6c <time_us_64>
+10007c3e:	ldr	r1, [r4, #4]
+10007c40:	subs	r2, r1, r0
+10007c42:	cmp	r2, #0
+10007c44:	bgt.n	10007c3a <smk_scan_idle+0x2e>
+10007c46:	negs	r3, r2
+10007c48:	ldr	r2, [r4, #0]
+10007c4a:	lsrs	r5, r2, #1
+10007c4c:	cmp	r3, r5
+10007c4e:	bcc.n	10007c52 <smk_scan_idle+0x46>
+10007c50:	mov	r1, r0
+10007c52:	adds	r0, r1, r2
+10007c54:	str	r0, [r4, #4]
+10007c56:	pop	{r4, r5, r6, pc}
+10007c58:	.word	0x0fff9f14
+10007c5c:	.word	0x0fff9208

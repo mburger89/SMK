@@ -18,8 +18,11 @@
 // address.
 #define ENABLE_LE_SET_ADV_PARAMS_ON_RANDOM_ADDRESS_CHANGE
 #define ENABLE_L2CAP_LE_CREDIT_BASED_FLOW_CONTROL_MODE
-#define ENABLE_LOG_INFO
-#define ENABLE_LOG_ERROR
+// BTstack logging is OFF: no hci_dump backend is ever installed (nothing calls hci_dump_init), so
+// log_info()/log_error() were runtime no-ops that still cost 10-14 KB of format strings and call
+// sites. To trace BTstack again, re-add `#define ENABLE_LOG_INFO` / `#define ENABLE_LOG_ERROR` and call
+// hci_dump_init(hci_dump_embedded_stdout_get_instance()) in this port's BLE bring-up.
+// ENABLE_PRINTF_HEXDUMP stays: hci_dump_embedded_stdout.c #errors without it.
 #define ENABLE_PRINTF_HEXDUMP
 
 // BTstack configuration. buffers, sizes, ...
@@ -45,23 +48,16 @@
 #define HCI_HOST_SCO_PACKET_LEN 120
 #define HCI_HOST_SCO_PACKET_NUM 3
 
-// Link Key DB / LE Device DB persistence: the RP2040 config (which this file
-// is otherwise a straight copy of) defines NVM_NUM_DEVICE_DB_ENTRIES here to
-// select btstack's flash-TLV-backed LE device DB (le_device_db_tlv.c) over
-// its plain in-memory one (le_device_db_memory.c) — RP2040's BLE build links
-// pico_btstack_flash_bank for that. This port has no flash-TLV backend wired
-// up (out of scope — bonding persistence across reboots is a separate
-// feature; BTstack's own WB55 port uses btstack_tlv_flash_bank on top of
-// hal_flash_bank_stm32wb.c for this), so NVM_NUM_DEVICE_DB_ENTRIES is deliberately left
-// undefined: le_device_db_memory.c's own `#ifndef NVM_NUM_DEVICE_DB_ENTRIES`
-// guard (see that file) then compiles in its real implementation instead of
-// silently reducing to zero exported symbols, which is what caused
-// undefined-reference link errors for le_device_db_* from sm.c the first
-// time this was tried with the define present. Consequence: LE bonding
-// information does not survive a reboot on this board (every pairing starts
-// fresh) — acceptable for this build-only, no-hardware-yet pass, and the
-// same known gap ports/nrf52840 carries.
-// #define NVM_NUM_DEVICE_DB_ENTRIES 16
+// LE Device DB persistence: bonds live in btstack's flash-TLV-backed LE device
+// DB (le_device_db_tlv.c) over two flash banks (ports/common/BtstackFlashBank.swift
+// and ports/stm32wb/FlashBackend.swift; pages 109/110). If the flash backend is
+// disabled the TLV falls back to btstack_tlv_none, whose get_tag always fails,
+// so bonding does not work at all (not even within one session). Same as BTstack's own WB55 port (port/btstack_config.h).
+#define NVM_NUM_DEVICE_DB_ENTRIES 16
+// Flash is ECC-protected in 8-byte double words, so a written word cannot be
+// reprogrammed: delete via a separate delete field written once from erased,
+// instead of rewriting the tag word with zeros.
+#define ENABLE_TLV_FLASH_EXPLICIT_DELETE_FIELD
 // #define NVM_NUM_LINK_KEYS 16 -- classic Bluetooth only (ENABLE_CLASSIC is
 // not defined for this LE-only build), kept out entirely rather than left
 // as a dead define.

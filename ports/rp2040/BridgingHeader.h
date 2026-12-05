@@ -31,19 +31,19 @@
 // see that file's own #if SMK_ENABLE_BLE split; ports/rp2040/
 // BleHidKbdUart.swift for smk_kbd_rp2040's own CYW43439-over-UART
 // transport). No C prototypes needed here for
-// init_ble_hid/send_keyboard_report on any RP2040 board; Main.swift's own
-// `#if !SMK_TARGET_RP2040` guards keep it from redeclaring them as
-// @_extern for a same-module conflict.
+// init_ble_hid/send_keyboard_report on any RP2040 board: they are called
+// same-module from makeBleTransport()/BleHidTransport
+// (ports/common/BleHidGatt.swift), never from Main.swift.
 
 // Board/connection-mode config, logging, and the cooperative delay shim are
 // now plain Swift — see ports/rp2040/PlatformConfig.swift. No C prototypes
 // needed here (same-module Swift-to-Swift calls from Main.swift).
 
-// Runtime keymap store (ports/rp2040/KeymapStoreFlash.swift, flash-backed)
+// Runtime keymap store (ports/rp2040/FlashBackend.swift, flash-backed)
 // and its BLE/USB dispatch (Sources/SMKCore/KeymapProtocol.swift) are
 // implemented directly in Swift for this target. No C prototypes here for
-// smk_keymap_load/erase/begin_write/write_chunk/commit/dispatch_packet:
-// these are Swift-owned (dispatch_packet via `@_cdecl`), called from C
+// smk_keymap_dispatch_packet:
+// these are Swift-owned (dispatch_packet via `@c`), called from C
 // (usb_descriptors.c's smk_keymap_usb_service), not the other way around.
 // usb_descriptors.c declares its own local prototype for the one it calls.
 // See docs/superpowers/specs/2026-07-31-runtime-keymap-updates-design.md

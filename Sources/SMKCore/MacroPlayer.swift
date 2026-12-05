@@ -4,13 +4,17 @@
 // every timing rule here testable on the host with no hardware and no
 // sleeping. See docs/superpowers/specs/2026-08-21-binary-keymap-format-design.md.
 //
-// Timing quantizes to the 10ms scan tick (`CONFIG_FREERTOS_HZ=100`) via
-// `macroTicks(forMs:)`, which rounds UP so a sub-tick duration is never
-// silently zero (a 5ms delay must still take one tick).
+// Timing quantizes to the caller's scan tick, `tickMs` (default 10, the
+// historical ESP32-C6 tick; Main.swift passes the real scan period) via
+// `macroTicks(forMs:tickMs:)`, which rounds UP so a sub-tick duration is
+// never silently zero (a 5ms delay must still take one tick). A keystroke or
+// text-character hold is clamped to at least `smkMacroMinHoldMs` of
+// wall-clock time, so a 1 ms hold never becomes a press a polling host or a
+// BLE connection interval could miss.
 
 /// Ticks for a duration in milliseconds, rounding up so a sub-tick duration
 /// is never silently zero.
-func macroTicks(forMs ms: Int) -> Int { (max(0, ms) + 9) / 10 }
+func macroTicks(forMs ms: Int, tickMs: Int = 10) -> Int { (max(0, ms) + tickMs - 1) / tickMs }
 
 /// A layer-state change a `.layer` macro step (or the end of a macro run)
 /// asks the caller to apply. `MacroPlayer` cannot touch `LayerEngine`
@@ -59,6 +63,11 @@ enum LayerEffect: Equatable {
 /// `start(_:)` is ignored while another macro is already active, so a held
 /// macro key does not retrigger/restart mid-playback.
 struct MacroPlayer {
+    /// Milliseconds per `tick()` call.
+    private let tickMs: Int
+
+    init(tickMs: Int = 10) { self.tickMs = tickMs }
+
     enum Output: Equatable {
         case idle
         /// `layerEffects` are the layer changes (in order) that occurred
@@ -289,7 +298,7 @@ struct MacroPlayer {
     /// The loop is also capped at `stepBudgetPerTick` steps per call (see
     /// its doc comment): with the stack/heap risks fixed, the same
     /// ~345,000-step payload still runs entirely within one `Main.swift`
-    /// `tick()` call with no `vTaskDelay` in between -- a fraction-of-a-
+    /// `tick()` call with no scan-loop pass in between -- a fraction-of-a-
     /// second freeze with no matrix scan, HID report, or BLE servicing.
     /// Hitting the cap parks the cursor exactly where it is (every field
     /// `consumeNextStep()` advances -- `topIndex`/`repeatIndex`/
@@ -326,11 +335,11 @@ struct MacroPlayer {
                 // short. `max(1, ...)` matches the round-up rule's own
                 // stated intent -- every keystroke holds for at least one
                 // tick.
-                leafRemainingTicks = max(1, macroTicks(forMs: holdMs))
+                leafRemainingTicks = macroTicks(forMs: max(holdMs, smkMacroMinHoldMs), tickMs: tickMs)
                 return tickKeystroke()
 
             case .delay(let ms):
-                let ticks = macroTicks(forMs: ms)
+                let ticks = macroTicks(forMs: ms, tickMs: tickMs)
                 guard ticks > 0 else {
                     // A zero-length delay consumes no tick of its own.
                     continue
@@ -339,8 +348,8 @@ struct MacroPlayer {
                 leafRemainingTicks = ticks
                 return tickDelay()
 
-            case .text(let string, let msPerChar):
-                leafTextBytes = Array(string.utf8)
+            case .text(let bytes, let msPerChar):
+                leafTextBytes = bytes
                 leafTextIndex = 0
                 leafTextMsPerChar = msPerChar
                 leafTextReleased = false
@@ -489,7 +498,7 @@ struct MacroPlayer {
         // `msPerChar == 0` text step would emit one empty report per
         // character and type nothing while still running for the right
         // total duration.
-        leafRemainingTicks = max(1, macroTicks(forMs: leafTextMsPerChar))
+        leafRemainingTicks = macroTicks(forMs: max(leafTextMsPerChar, smkMacroMinHoldMs), tickMs: tickMs)
         leafTextReleased = false
         return tickText()
     }

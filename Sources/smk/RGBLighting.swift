@@ -15,48 +15,41 @@
 // stay physically adjacent. Getting this wrong doesn't break compilation or
 // scanning — it just lights the wrong LED under the wrong key, silently.
 
-// led_strip_driver_init/led_strip_set_pixel/led_strip_refresh/led_strip_clear:
-// on ESP32-C6 these are same-module Swift definitions in
-// LedStripDriverRMT.swift (RMT-based driver, formerly
-// Sources/components/led_strip_driver.c). On RP2040 (smk_kbd_rp2040 board
-// only) these are now also same-module Swift definitions, in
-// ports/rp2040/LedStripDriverPIO.swift (PIO-based driver, formerly
-// ports/rp2040/platform/led_strip_driver.c — Task 10). No @_extern
-// declaration is needed or permitted for either board: a same-module Swift
-// function definition can't coexist with an @_extern(c, ...) forward
-// declaration of the same name ("invalid redeclaration"), same class of
-// stale-prototype pitfall Task 8 hit with Bridging.h, just caught at
-// compile time instead of silently shadowed since both sides are Swift
-// here.
+// The chain itself comes in as `any LEDChain` (Sources/SMKCore/LEDChain.swift),
+// built by the target's makeLEDChain(gpio:count:): RMTLEDChain in
+// LedStripDriverRMT.swift on ESP32-C6, PIOLEDChain in
+// ports/rp2040/LedStripDriverPIO.swift on smk_kbd_rp2040. Both wrap that
+// file's same-module led_strip_* functions.
 
 struct RGBLighting {
     let rowCount: Int
     let colCount: Int
+    private var chain: any LEDChain
     private var dirty = false
 
-    init(gpioNum: Int32, rowCount: Int, colCount: Int) {
+    init(chain: any LEDChain, rowCount: Int, colCount: Int) {
         self.rowCount = rowCount
         self.colCount = colCount
-        led_strip_driver_init(gpioNum, Int32(rowCount * colCount))
-        led_strip_clear()
+        self.chain = chain
+        self.chain.clear()
     }
 
     mutating func setKey(row: Int, col: Int, r: UInt8, g: UInt8, b: UInt8) {
         guard row >= 0, row < rowCount, col >= 0, col < colCount else { return }
         let idx = ledChainIndex(row: row, col: col, colCount: colCount)
-        led_strip_set_pixel(Int32(idx), r, g, b)
+        chain.setPixel(idx, r: r, g: g, b: b)
         dirty = true
     }
 
     mutating func refreshIfDirty() {
         if dirty {
-            led_strip_refresh()
+            chain.flush()
             dirty = false
         }
     }
 
     mutating func clearAll() {
-        led_strip_clear()
+        chain.clear()
         dirty = false
     }
 }

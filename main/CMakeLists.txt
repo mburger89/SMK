@@ -10,14 +10,22 @@ set(swift_srcs
     "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/SMKCore/HIDReportMap.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/smk/KeyMatrix.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/SMKCore/Debounce.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/SMKCore/KeyBitset.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/SMKCore/ConnectionMode.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/SMKCore/HIDReport.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/SMKCore/Config.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/SMKCore/LEDChainMapping.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/SMKCore/KeyEventProcessing.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/SMKCore/KeymapFrame.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/SMKCore/KeymapStorage.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/SMKCore/HIDTransport.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/SMKCore/ScanTiming.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/SMKCore/ReportQueue.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/SMKCore/LatencyTrace.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/SMKCore/LEDChain.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/SMKCore/KeymapProtocol.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/SMKCore/LedPixelBuffer.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/SMKCore/IdlePolicy.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/smk/GPIORegisters.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/smk/RGBLighting.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/smk/GPIOInit.swift"
@@ -27,6 +35,7 @@ set(swift_srcs
     "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/smk/WiredHidUart.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/smk/LedStripDriverRMT.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/smk/BleHelper.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/smk/IdlePower.swift"
 )
 
 set(c_srcs
@@ -36,7 +45,7 @@ set(c_srcs
 # Register C sources and linker fragment
 idf_component_register(SRCS ${c_srcs}
                        INCLUDE_DIRS "../Sources/smk" "../Sources/components"
-                       REQUIRES esp_hid nvs_flash bt driver esp_event esp_driver_uart esp_driver_gpio esp_driver_rmt esp_adc
+                       REQUIRES esp_hid nvs_flash bt driver esp_event esp_driver_uart esp_driver_gpio esp_driver_rmt esp_adc esp_pm
                        LDFRAGMENTS "linker.lf")
 
 # --- Swift Compilation Step ---
@@ -48,71 +57,9 @@ message(STATUS "Targeting triple: ${TARGET_TRIPLE}")
 # Absolute path for bridging header
 get_filename_component(bridging_header "${CMAKE_CURRENT_SOURCE_DIR}/../Sources/smk/Bridging.h" ABSOLUTE)
 
-# Locate Swift Compiler
-if(SWIFTC_PATH AND EXISTS "${SWIFTC_PATH}")
-    message(STATUS "Swift compiler already set to: ${SWIFTC_PATH}")
-else()
-    # 1. Check if SWIFTC_PATH is in the environment
-    if(DEFINED ENV{SWIFTC_PATH} AND EXISTS "$ENV{SWIFTC_PATH}")
-        set(SWIFTC_PATH "$ENV{SWIFTC_PATH}" CACHE PATH "Path to swiftc")
-        message(STATUS "Swift compiler found in environment: ${SWIFTC_PATH}")
-    endif()
-endif()
-
-if(NOT SWIFTC_PATH OR NOT EXISTS "${SWIFTC_PATH}")
-    # 2. Prioritize custom toolchains over system ones
-    set(TOOLCHAIN_SEARCH_PATHS
-        "$ENV{HOME}/Library/Developer/Toolchains"
-        "/Library/Developer/Toolchains"
-    )
-    foreach(search_path ${TOOLCHAIN_SEARCH_PATHS})
-        if(NOT EXISTS "${search_path}")
-            continue()
-        endif()
-        file(GLOB custom_toolchains "${search_path}/*.xctoolchain")
-        foreach(toolchain ${custom_toolchains})
-            if(EXISTS "${toolchain}/usr/bin/swiftc")
-                set(TRY_SWIFTC "${toolchain}/usr/bin/swiftc")
-                # Test if this compiler supports our target
-                execute_process(COMMAND ${TRY_SWIFTC} -target ${TARGET_TRIPLE} -print-target-info
-                                RESULT_VARIABLE target_ok
-                                OUTPUT_QUIET ERROR_QUIET)
-                if(target_ok EQUAL 0)
-                    set(SWIFTC_PATH "${TRY_SWIFTC}" CACHE PATH "Path to swiftc")
-                    message(STATUS "Compatible Swift compiler found in toolchains: ${SWIFTC_PATH}")
-                    break()
-                endif()
-            endif()
-        endforeach()
-        if(SWIFTC_PATH)
-            break()
-        endif()
-    endforeach()
-endif()
-
-if(NOT SWIFTC_PATH OR NOT EXISTS "${SWIFTC_PATH}")
-    # 3. Fallback to system swiftc
-    find_program(SWIFTC_PATH_PROG swiftc)
-    if(SWIFTC_PATH_PROG)
-        set(SWIFTC_PATH "${SWIFTC_PATH_PROG}" CACHE PATH "Path to swiftc")
-        message(STATUS "Swift compiler found via find_program: ${SWIFTC_PATH}")
-    endif()
-endif()
-
-if(NOT SWIFTC_PATH OR NOT EXISTS "${SWIFTC_PATH}")
-    message(FATAL_ERROR "Swift compiler (swiftc) not found!
-    Checked:
-    - SWIFTC_PATH CMake variable
-    - SWIFTC_PATH environment variable
-    - ~/Library/Developer/Toolchains/
-    - system PATH
-    Please set SWIFTC_PATH manually.")
-endif()
-
-if(NOT SWIFTC_PATH)
-    message(FATAL_ERROR "Swift compiler (swiftc) not found! Please set SWIFTC_PATH.")
-endif()
-message(STATUS "Using Swift compiler: ${SWIFTC_PATH}")
+# Locate Swift Compiler (shared finder — see cmake/FindEmbeddedSwiftc.cmake)
+include(${CMAKE_CURRENT_LIST_DIR}/../cmake/FindEmbeddedSwiftc.cmake)
+smk_find_embedded_swiftc(${TARGET_TRIPLE})
 
 
 set(idf_p "${IDF_PATH}")
@@ -167,6 +114,7 @@ set(include_dirs
     "${idf_p}/components/esp_driver_gpio/include"
     "${idf_p}/components/esp_timer/include"
     "${idf_p}/components/esp_adc/include"
+    "${idf_p}/components/esp_pm/include"
     "${idf_p}/components/esp_adc/esp32c6/include"
     "${idf_p}/components/esp_hal_ana_conv/include"
     # NimBLE + NVS — Bridging.h imports host/ble_hs.h, services/gap/
@@ -208,6 +156,13 @@ if(component_defines)
     endforeach()
 endif()
 
+# swift-mmio: its MMIO sources compile flat into this one swiftc invocation
+# and its @Register macros run from a shared, cached host plugin — see
+# cmake/SwiftMMIO.cmake.
+include(${CMAKE_CURRENT_LIST_DIR}/../cmake/SwiftMMIO.cmake)
+set(smk_mmio_flags "")
+smk_add_swift_mmio(swift_srcs smk_mmio_flags)
+
 set(swift_obj "${CMAKE_CURRENT_BINARY_DIR}/smk_swift.o")
 
 # SMK_RGB_AVAILABLE gates the `#if SMK_RGB_AVAILABLE` block in Main.swift
@@ -245,6 +200,33 @@ if(CONFIG_SMK_BOARD_TEST_BOARD)
     list(APPEND smk_config_swift_defs "-DSMK_BOARD_TEST_BOARD")
 endif()
 
+if(CONFIG_SMK_FAST_SCAN)
+    # Every constant derived from smkScanPeriodUs (factory-reset hold, battery
+    # poll, macro tick, eager debounce) assumes a real 1 ms scan; at a lower
+    # tick rate smk_scan_idle clamps to one tick and they would all be ~10x off.
+    if(NOT CONFIG_FREERTOS_HZ EQUAL 1000)
+        message(FATAL_ERROR "CONFIG_SMK_FAST_SCAN needs CONFIG_FREERTOS_HZ=1000 "
+            "(got '${CONFIG_FREERTOS_HZ}'): a stale sdkconfig? Delete it and reconfigure, "
+            "or turn SMK_FAST_SCAN off.")
+    endif()
+    list(APPEND smk_config_swift_defs "-DSMK_FAST_SCAN")
+endif()
+if(CONFIG_SMK_BLE_FAST_CONN_PARAMS)
+    list(APPEND smk_config_swift_defs "-DSMK_BLE_FAST_CONN_PARAMS")
+endif()
+if(CONFIG_SMK_IDLE_SCAN)
+    list(APPEND smk_config_swift_defs "-DSMK_IDLE_SCAN")
+endif()
+if(CONFIG_SMK_PM_MODE_DFS OR CONFIG_SMK_PM_MODE_LIGHT_SLEEP)
+    list(APPEND smk_config_swift_defs "-DSMK_PM_DFS")
+endif()
+if(CONFIG_SMK_PM_MODE_LIGHT_SLEEP)
+    list(APPEND smk_config_swift_defs "-DSMK_PM_LIGHT_SLEEP")
+endif()
+if(CONFIG_SMK_LATENCY_TRACE)
+    list(APPEND smk_config_swift_defs "-DSMK_LATENCY_TRACE")
+endif()
+
 # Custom command to compile Swift files
 add_custom_command(
     OUTPUT "${swift_obj}"
@@ -254,10 +236,6 @@ add_custom_command(
             -static
             -enable-experimental-feature Embedded
             -enable-experimental-feature Extern
-            # @_section(".iram1.*") on LedStripDriverRMT.swift's RMT encoder
-            # callbacks — reproduces the C IRAM_ATTR placement
-            # CONFIG_RMT_ENCODER_FUNC_IN_IRAM expects.
-            -enable-experimental-feature SymbolLinkageMarkers
             -wmo
             # One section per function, so ESP-IDF's --gc-sections link can
             # strip unused Swift (SMKCore compiles in whole, flat).
@@ -271,6 +249,7 @@ add_custom_command(
             # ESP-IDF defines this on every C compile line; NimBLE's
             # syscfg.h keys its ESP-IDF configuration include on it.
             "-Xcc" "-DESP_PLATFORM"
+            ${smk_mmio_flags}
             -emit-object
             -o "${swift_obj}"
             ${swift_srcs}
