@@ -175,8 +175,8 @@ nonisolated(unsafe) private var wbTransport = HciTransportVtable(
 // the command buffer, and a handler running before the others (SM) can send the
 // next command over it. The bytes in front are BTstack's
 // HCI_INCOMING_PRE_BUFFER_SIZE (6 without Classic).
+// The copy is on the stack: delivery runs only from smk_ble_poll, never nested.
 private let wbPreBufferSize = 6
-nonisolated(unsafe) private var wbRxCopy = InlineArray<264, UInt8>(repeating: 0) // 6 + 258
 
 /// Hands one queued BLE event or ACL packet to BTstack. The length sent on is
 /// the packet's own, checked against the 258-byte serial view (events) and the
@@ -206,7 +206,8 @@ private func wbDeliver(_ serial: UnsafeRawBufferPointer) {
         wbEmitHardwareError()
         return
     }
-    withUnsafeMutableBytes(of: &wbRxCopy) { copy in
+    var packetCopy = InlineArray<264, UInt8>(repeating: 0) // 6 + 258
+    withUnsafeMutableBytes(of: &packetCopy) { copy in
         let body = UnsafeMutableRawBufferPointer(rebasing: copy[wbPreBufferSize ..< wbPreBufferSize + length])
         body.copyMemory(from: UnsafeRawBufferPointer(rebasing: serial[1 ..< 1 + length]))
         wbPacketHandler?(type, body.baseAddress!.assumingMemoryBound(to: UInt8.self), UInt16(length))
