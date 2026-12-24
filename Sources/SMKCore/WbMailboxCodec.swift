@@ -85,7 +85,10 @@ enum WbLayout {
     static var bleLldTableSize: Int { 8 }
 
     // Device info table, written by CPU2 (section 2; size: section 10, O9).
-    static var deviceInfoTableSize: Int { 32 }
+    // The wireless stack writes 32 bytes (sheet sections 9 and 10, O9), but FUS
+    // may write up to 50; 64 is a deliberate safety margin, since the event pool
+    // follows it.
+    static var deviceInfoTableSize: Int { 64 }
     static var deviceInfoSafeBootVersionOffset: Int { 0x00 }
     static var deviceInfoFusVersionOffset: Int { 0x04 }
     static var deviceInfoFusMemorySizeOffset: Int { 0x08 }
@@ -243,7 +246,7 @@ struct WbBleInitParams {
     }
 }
 
-// The three functions below take a packet's "serial" part: byte 0 is the type
+// The functions below take a packet's "serial" part: byte 0 is the type
 // byte, then event code, payload length and payload. That is offset 0 of the
 // system command buffer for a system response (section 10, O3), and the packet
 // address + 8 for a queued event.
@@ -267,12 +270,4 @@ func wbParseCommandComplete(_ event: UnsafeRawBufferPointer) -> (opcode: UInt16,
 func wbIsReadyEvent(_ event: UnsafeRawBufferPointer) -> Bool {
     guard wbEventFits(event), event[2] >= 2 else { return false }
     return UInt16(event[3]) | UInt16(event[4]) << 8 == WbSystemEvent.ready
-}
-
-/// True for a BLE command complete or command status event, whose buffer is
-/// not released (section 10, O5). The type byte is tested first: in an ACL
-/// packet byte 1 is part of the connection handle.
-func wbIsBleCommandResponse(_ serial: UnsafeRawBufferPointer) -> Bool {
-    guard serial.count >= 2, serial[0] == WbPacketType.bleEvent else { return false }
-    return serial[1] == WbEventCode.commandComplete || serial[1] == WbEventCode.commandStatus
 }

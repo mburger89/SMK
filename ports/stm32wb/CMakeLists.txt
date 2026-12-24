@@ -341,8 +341,8 @@ target_sources(smk_stm32wb PRIVATE
     "${BTSTACK_PATH}/src/btstack_hid_parser.c"   # hids_device.c's report-size lookup
     "${BTSTACK_PATH}/platform/embedded/hci_dump_embedded_stdout.c"
     # Generic "embedded" run loop: hci.c needs a run loop installed before
-    # hci_init(), and this port's transport hangs its polling data source off
-    # it. Pumped from platform_glue.c's smk_platform_poll via smk_ble_poll().
+    # hci_init(), for its timers. Pumped from platform_glue.c's
+    # smk_platform_poll via smk_ble_poll(), which also polls the transport.
     "${BTSTACK_PATH}/platform/embedded/btstack_run_loop_embedded.c"
     "${BTSTACK_PATH}/3rd-party/rijndael/rijndael.c"     # AES (ENABLE_SOFTWARE_AES128)
     "${BTSTACK_PATH}/3rd-party/micro-ecc/uECC.c"        # ECC (ENABLE_MICRO_ECC_FOR_LE_SECURE_CONNECTIONS)

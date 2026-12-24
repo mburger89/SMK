@@ -70,6 +70,47 @@ struct WbQueue<M: WbWordMemory> {
             other.insertTail(node)
         }
     }
+
+    /// spliceAll for a queue CPU2 writes: moves at most `limit` nodes and
+    /// follows no address `isValid` rejects. False if nodes were left behind,
+    /// because of either.
+    func splice(into other: WbQueue<M>, limit: Int, isValid: (UInt) -> Bool) -> Bool {
+        var moved = 0
+        while true {
+            let node = next(head)
+            if node == head { return true }
+            if moved == limit || !isValid(node) { return false }
+            let after = next(node)
+            guard after == head || isValid(after) else { return false }
+            setPrev(after, head)
+            setNext(head, after)
+            other.insertTail(node)
+            moved += 1
+        }
+    }
+}
+
+/// The buffers a queue node from CPU2 may be in, by address (sheet section 10,
+/// Buffers).
+struct WbBufferMap {
+    let pool: UInt
+    let poolSize: UInt
+    let bleSpare: UInt
+    let systemSpare: UInt
+    let bleCommand: UInt
+    let commandStatus: UInt
+
+    /// Pool and spare buffers: the ones given back to CPU2's memory manager.
+    /// A pool node is 4-byte aligned with room for its 8-byte header.
+    func isReleasable(_ node: UInt) -> Bool {
+        if node == bleSpare || node == systemSpare { return true }
+        return node & 3 == 0 && node &- pool <= poolSize &- UInt(WbLayout.queueNodeSize)
+    }
+
+    /// A BLE event may also lie in the command or command status buffer.
+    func isBleNode(_ node: UInt) -> Bool {
+        node == bleCommand || node == commandStatus || isReleasable(node)
+    }
 }
 
 /// The system channel as the command client sees it.

@@ -125,9 +125,11 @@ private let shared = WbVolatileMemory()
 @section("MAPPING_TABLE")
 nonisolated(unsafe) var wbRefTable: InlineArray<10, UInt32> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 
-// Device info table, 32 bytes, written by CPU2.
+// Device info table, 64 bytes, written by CPU2.
 @section("MB_MEM1")
-nonisolated(unsafe) private var wbDeviceInfoTable: InlineArray<8, UInt32> = [0, 0, 0, 0, 0, 0, 0, 0]
+nonisolated(unsafe) private var wbDeviceInfoTable: InlineArray<16, UInt32> = [
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+]
 
 // BLE table, 16 bytes.
 @section("MB_MEM1")
@@ -242,10 +244,10 @@ nonisolated(unsafe) private var wbAclData: InlineArray<66, UInt32> = [
 ]
 
 // CPU1-only, ordinary RAM: three list heads (BLE events, system events,
-// buffers waiting for release) and two flags the interrupts hand to the main
-// loop, read and written through volatile accesses.
+// buffers waiting for release) and three flags, read and written through
+// volatile accesses.
 nonisolated(unsafe) private var wbLocalQueues: InlineArray<6, UInt32> = [0, 0, 0, 0, 0, 0]
-nonisolated(unsafe) private var wbFlags: InlineArray<2, UInt32> = [0, 0]
+nonisolated(unsafe) private var wbFlags: InlineArray<3, UInt32> = [0, 0, 0]
 
 /// Opcode of the last system command posted (main context only).
 nonisolated(unsafe) private var wbPostedOpcode: UInt16 = 0
@@ -289,6 +291,22 @@ private var systemResponseReady: Register<WbWord32> {
 /// Non-zero from sendAcl() until CPU2 acknowledges the packet.
 private var aclPending: Register<WbWord32> {
     Register(unsafeAddress: wbAddress(&wbFlags) &+ 4)
+}
+
+/// A bad queue node was seen: 0 = none, 1 = to report, 2 = reported.
+private var queueFault: Register<WbWord32> {
+    Register(unsafeAddress: wbAddress(&wbFlags) &+ 8)
+}
+
+private func wbRecordFault() {
+    if queueFault.read().value == 0 { queueFault.write { $0.value = 1 } }
+}
+
+private var wbBuffers: WbBufferMap {
+    WbBufferMap(
+        pool: wbAddress(&wbEventPool), poolSize: UInt(WbLayout.eventPoolSize),
+        bleSpare: wbAddress(&wbBleSpareEvent), systemSpare: wbAddress(&wbSystemSpareEvent),
+        bleCommand: wbAddress(&wbBleCommand), commandStatus: wbAddress(&wbCommandStatus))
 }
 
 private func wbBuffer(_ address: UInt, _ count: Int) -> UnsafeMutableRawBufferPointer {
@@ -366,6 +384,7 @@ enum WbMailbox {
         releaseLocal.reset()
         systemResponseReady.write { $0.value = 0 }
         aclPending.write { $0.value = 0 }
+        queueFault.write { $0.value = 0 }
 
         // All ten entries point at tables this side owns (section 10, O8).
         let ref = wbAddress(&wbRefTable)
@@ -449,17 +468,20 @@ enum WbMailbox {
         return wbBuffer(wbAddress(&wbBleCommand) &+ UInt(offset), WbLayout.commandBufferSize - offset)
     }
 
-    /// True once CPU2 has taken the last command (CH1F = 0). Only then may
-    /// bleCommandBuffer be written. Deviates from sheet section 10, O12 ("no
-    /// wait"): HCI flow control does not cover every command.
-    static func bleCommandChannelFree() -> Bool {
-        if isBusy(chBle) { return false }
+    /// True once bleCommandBuffer may be written: CPU2 has taken the last
+    /// command (CH1F = 0), and no BLE event is waiting, posted (C2TOC1 CH1F) or
+    /// queued here, since a command response can lie in that buffer. Deviates
+    /// from sheet section 10, O12 ("no wait"): HCI flow control does not cover
+    /// every command. The reads are in this order so that an event moved by the
+    /// interrupt in between is not missed.
+    static func bleCommandBufferFree() -> Bool {
+        if isBusy(chBle) || ipcc.c2toc1sr.read().value & rxBit(chBle) != 0 { return false }
         wbDmb()
-        return true
+        return bleLocal.isEmpty
     }
 
     /// Sends the command in bleCommandBuffer. Call only while
-    /// bleCommandChannelFree().
+    /// bleCommandBufferFree().
     static func sendBleCommand() {
         wbBuffer(wbAddress(&wbBleCommand), WbLayout.commandBufferSize)[WbLayout.packetTypeOffset] =
             WbPacketType.bleCommand
@@ -486,7 +508,18 @@ enum WbMailbox {
     }
 
     /// False from sendAcl() until CPU2 has acknowledged the packet.
-    static var aclCanSend: Bool { aclPending.read().value == 0 }
+    static var aclCanSend: Bool {
+        if aclPending.read().value != 0 { return false }
+        wbDmb()
+        return true
+    }
+
+    /// True once after a queue node outside the mailbox buffers was seen.
+    static func takeQueueFault() -> Bool {
+        if queueFault.read().value != 1 { return false }
+        queueFault.write { $0.value = 2 }
+        return true
+    }
 
     // MARK: Events in
 
@@ -512,14 +545,23 @@ enum WbMailbox {
             count: WbLayout.eventPacketMaxSize - WbLayout.packetHeaderSize)
     }
 
-    /// Gives a taken packet's buffer back to CPU2. Every system event, ACL
-    /// packet and BLE event must come here once, except BLE command complete
-    /// and command status events (sheet section 10, O5).
-    static func releaseEvent(_ packet: UnsafeMutableRawPointer) {
+    /// Gives a taken packet's buffer back to CPU2. Every taken packet comes
+    /// here once. By address: the command and command status buffers are kept,
+    /// pool and spare buffers go back. False for any other address, which is
+    /// recorded as a fault and not released.
+    static func releaseEvent(_ packet: UnsafeMutableRawPointer) -> Bool {
+        let node = UInt(bitPattern: packet)
+        let buffers = wbBuffers
+        guard buffers.isReleasable(node) else {
+            if buffers.isBleNode(node) { return true }
+            wbRecordFault()
+            return false
+        }
         let primask = smk_irq_disable_save()
-        releaseLocal.insertTail(UInt(bitPattern: packet))
+        releaseLocal.insertTail(node)
         wbFlushReleases()
         smk_irq_restore(primask)
+        return true
     }
 
     // MARK: System channel (used by WbHardwareSystemPort)
@@ -591,11 +633,17 @@ struct WbHardwareSystemPort: WbSystemPort {
 
 // MARK: - Interrupts
 
-/// Moves CPU2's whole queue to a local one, then clears the channel flag, which
-/// hands the shared list back (sheet section 6, "Event intake").
+/// Moves CPU2's queue to a local one, then clears the channel flag, which
+/// hands the shared list back (sheet section 6, "Event intake"). At most 16
+/// nodes, all in mailbox buffers: the rest stays and a fault is recorded.
 private func wbDrain(_ head: UInt, into local: WbQueue<WbVolatileMemory>, channel: UInt32) {
     wbDmb()
-    wbQueue(head).spliceAll(into: local)
+    let buffers = wbBuffers
+    let isSystem = channel == chSystem
+    let complete = wbQueue(head).splice(into: local, limit: 16) {
+        isSystem ? buffers.isReleasable($0) : buffers.isBleNode($0)
+    }
+    if !complete { wbRecordFault() }
     wbDmb()
     ipcc.c1scr.write { $0.value = rxBit(channel) }
 }

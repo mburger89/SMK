@@ -22,10 +22,6 @@ private func isReady(_ bytes: [UInt8]) -> Bool {
     bytes.withUnsafeBytes { wbIsReadyEvent($0) }
 }
 
-private func isCommandResponse(_ bytes: [UInt8]) -> Bool {
-    bytes.withUnsafeBytes { wbIsBleCommandResponse($0) }
-}
-
 @Test func bleInitEncodesGoldenBytes() {
     var buf = [UInt8](repeating: 0xAA, count: WbBleInitParams.encodedLength)
     let n = buf.withUnsafeMutableBytes { WbBleInitParams.smkDefaults.encode(into: $0) }
@@ -98,7 +94,7 @@ private func isCommandResponse(_ bytes: [UInt8]) -> Bool {
     #expect(WbLayout.lldTestsTableSize == 8)
     #expect(WbLayout.bleLldTableSize == 8)
     // Device info table.
-    #expect(WbLayout.deviceInfoTableSize == 32)
+    #expect(WbLayout.deviceInfoTableSize == 64)
     #expect(WbLayout.deviceInfoSafeBootVersionOffset == 0x00)
     #expect(WbLayout.deviceInfoFusVersionOffset == 0x04)
     #expect(WbLayout.deviceInfoFusMemorySizeOffset == 0x08)
@@ -168,12 +164,4 @@ private func isCommandResponse(_ bytes: [UInt8]) -> Bool {
     #expect(!isReady([0x12, 0xFF, 0x03, 0x01, 0x92, 0x00]))  // 0x9201 error
     #expect(!isReady([0x12, 0xFF, 0x01, 0x00, 0x92, 0x00]))  // length too short for a sub-event
     #expect(!isReady([0x12, 0xFF]))
-}
-
-@Test func bleCommandResponsesAreRecognised() {
-    #expect(isCommandResponse([0x04, 0x0E, 0x04, 0x01, 0x03, 0x0C, 0x00]))  // command complete
-    #expect(isCommandResponse([0x04, 0x0F, 0x04, 0x00, 0x01, 0x06, 0x04]))  // command status
-    #expect(!isCommandResponse([0x04, 0x05, 0x04, 0x00, 0x01, 0x00, 0x13]))  // another BLE event
-    #expect(!isCommandResponse([0x02, 0x0E, 0x20, 0x00, 0x00]))  // ACL, handle byte 0x0E
-    #expect(!isCommandResponse([0x04]))
 }

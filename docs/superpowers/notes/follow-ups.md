@@ -52,6 +52,20 @@ on `swift-6.4-adoption`), all build-only.
    re-runs the init sequence. Needs a `hardware_error_callback` doing `hci_power_control` OFF then ON, plus a
    transport-ready kick (the transport itself boots CPU2 only once).
 
+### STM32WB mailbox, deferred by the final review
+
+- No Ready timeout and no guard for CPU2 already running (bootloader or debugger core reset): `resetChannels`
+  masks CPU2, `initTables` zeroes the pool under it, no Ready arrives, BLE stays off until a power cycle, and
+  flash takes semaphore 2 + PESD only.
+- No traces pool (facts sheet O7).
+- A FUS Ready is treated as the stack's Ready: BLE_Init then goes to FUS, and a timeout latches and disables
+  the keymap store until reset.
+- Gate idea: fail if `swift_once` ever uses a `wb*_Wz` token.
+- The `WbSystemClient` entry in `tools/poll_functions.txt` is a generic-specialisation mangled name and breaks
+  on a signature change.
+- The transport name could be static bytes instead of a heap copy.
+- The NVIC ISER comment in `WbMailbox.swift` cites RM0434; it should cite the ARMv7-M ARM or PM0214.
+
 ## Known gaps, documented, no fix planned yet
 
 - stm32wb: a second bond-bank migration within one boot used to erase at runtime (CPU2 may refuse it while
@@ -92,7 +106,8 @@ Full procedures: CLAUDE.md and the storage design spec.
   after reset; keymap COMMIT while disconnected; flash runs still take SEM7; CPU2 clears CH1F after reading
   each BLE command (else BLE stalls after the first command); not releasing command-complete/status events
   does not exhaust the event pool over a long session; note which offset the system response uses (0 or 8); USB
-  keeps enumerating after BLE_Init (Sem5).
+  keeps enumerating after BLE_Init (Sem5); HNOCP while connected does not corrupt command-complete delivery
+  (watch for hardware-error events).
 - **nrf52840dk:** storage H1-H4 (1 ms partial erase and 2 ms slot spacing on silicon; COMMIT response
   time under 1 s; bonds survive reset; ~60 pair/remove cycles for a bank migration). Replace the
   placeholder pin map in `boards/nrf52840dk.json` first.

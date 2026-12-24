@@ -509,8 +509,9 @@ set xattrs.
 **Licensing: ST conflict removed, BTstack's unresolved.** The repository is GPL-3.0. The port used to vendor ST's SLA0044-licensed IPCC transport files, which GPL forbids; the clean-room Swift mailbox removed that conflict (build-only, hardware-unverified). Earlier commits in git history still contain the ST files. A separate restriction remains: BTstack's licence (`~/btstack/LICENSE` clause 4: no commercial use) is one GPL-3.0 does not allow, and it affects stm32wb and nrf52840dk alike (pico-sdk's bundled BTstack has its own terms, unchecked). **Still do not distribute builds of these ports** until that is resolved.
 
 Mailbox behaviour worth knowing (all hardware-unverified):
-- BLE command-complete/status events are not returned to CPU2's memory manager (facts sheet O5).
-- HCI commands wait for IPCC channel 1 to be free before the next one is sent (a deliberate deviation from the facts sheet's O12).
+- Buffers go back to CPU2's memory manager by address: pool and spares are released, the command and command-status buffers never; any other queue node raises a hardware error.
+- No guard for CPU2 already running (a core reset from a bootloader or debugger): no Ready arrives and BLE stays off until a power cycle.
+- HCI commands wait for IPCC channel 1 to be free and for every BLE event to be delivered before the next one is sent (a deliberate deviation from the facts sheet's O12).
 - The transport initialises the mailbox and boots CPU2 once; a BTstack re-init after an HCI hardware error leaves it alone, and BLE does not recover from a hardware error (as before).
 - Hardware semaphore 5 is taken before CPU2 is released and held for good, so CPU2 leaves HSI48 on for USB (AN5289 §4.3/§5.2).
 - HCI events and ACL packets are copied out of the mailbox before BTstack sees them.

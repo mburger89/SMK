@@ -100,6 +100,68 @@ private func removeAll(_ q: WbQueue<FakeMemory>) -> [UInt] {
     #expect(dst.isEmpty)
 }
 
+private func boundedPair(_ nodes: [UInt]) -> (FakeMemory, WbQueue<FakeMemory>, WbQueue<FakeMemory>) {
+    let mem = FakeMemory()
+    let src = WbQueue(memory: mem, head: 0x1000)
+    let dst = WbQueue(memory: mem, head: 0x1100)
+    src.reset()
+    dst.reset()
+    for node in nodes { src.insertTail(node) }
+    return (mem, src, dst)
+}
+
+@Test func boundedSpliceMovesUpToTheLimit() {
+    let (_, src, dst) = boundedPair([0x2000, 0x3000])
+    #expect(src.splice(into: dst, limit: 2) { _ in true })
+    #expect(src.isEmpty)
+    #expect(removeAll(dst) == [0x2000, 0x3000])
+}
+
+@Test func boundedSpliceLeavesNodesPastTheLimit() {
+    let (_, src, dst) = boundedPair([0x2000, 0x3000, 0x4000])
+    #expect(!src.splice(into: dst, limit: 2) { _ in true })
+    #expect(removeAll(dst) == [0x2000, 0x3000])
+    #expect(removeAll(src) == [0x4000])
+}
+
+@Test func boundedSpliceStopsAtABadNode() {
+    let (_, src, dst) = boundedPair([0x2000, 0x3000, 0x4000])
+    // 0x3000 is bad, so 0x2000 (whose next it is) stays too: unlinking it
+    // would leave the head pointing at the bad address.
+    #expect(!src.splice(into: dst, limit: 16) { $0 != 0x3000 })
+    #expect(dst.isEmpty)
+}
+
+@Test func boundedSpliceNeverWritesThroughGarbage() {
+    let (mem, src, dst) = boundedPair([0x2000, 0x3000])
+    mem.store(0x9999_0000, 0x3000)  // corrupt next of the second node
+    #expect(!src.splice(into: dst, limit: 16) { $0 < 0x8000 })
+    #expect(removeAll(dst) == [0x2000])
+    #expect(mem.words[0x9999_0000] == nil)
+    #expect(mem.words[0x9999_0004] == nil)
+}
+
+private let bufferMap = WbBufferMap(
+    pool: 0x2000, poolSize: 0x100, bleSpare: 0x3000, systemSpare: 0x3200,
+    bleCommand: 0x4000, commandStatus: 0x4200)
+
+@Test func onlyPoolAndSpareBuffersAreReleasable() {
+    for node: UInt in [0x2000, 0x20F8, 0x3000, 0x3200] {
+        #expect(bufferMap.isReleasable(node))
+        #expect(bufferMap.isBleNode(node))
+    }
+    // Command and command status buffers are BLE nodes but never released.
+    for node: UInt in [0x4000, 0x4200] {
+        #expect(!bufferMap.isReleasable(node))
+        #expect(bufferMap.isBleNode(node))
+    }
+    // Outside, past the pool, no room for a header, misaligned.
+    for node: UInt in [0, 0x1FFC, 0x2100, 0x20FC, 0x2002, 0x3004] {
+        #expect(!bufferMap.isReleasable(node))
+        #expect(!bufferMap.isBleNode(node))
+    }
+}
+
 @Test func sendReturnsResponseStatus() {
     let port = FakePort()
     port.answerOnPoll = 3

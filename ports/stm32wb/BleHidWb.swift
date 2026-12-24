@@ -120,7 +120,7 @@ private func wbTransportRegisterPacketHandler(_ handler: (@convention(c) (UInt8,
 private func wbTransportCanSendPacketNow(_ packetType: UInt8) -> Int32 {
     if wbBoot.state != .ready { return 0 }
     switch packetType {
-    case hciCommandDataPacket: return WbMailbox.bleCommandChannelFree() ? 1 : 0
+    case hciCommandDataPacket: return WbMailbox.bleCommandBufferFree() ? 1 : 0
     case hciAclDataPacket: return WbMailbox.aclCanSend ? 1 : 0
     default: return 1
     }
@@ -133,8 +133,9 @@ private func wbTransportSendPacket(_ packetType: UInt8, _ packet: UnsafeMutableP
     case hciCommandDataPacket:
         // Not every command waits for HCI flow control credit
         // (Host_Number_Of_Completed_Packets does not), so the buffer is only
-        // written once CPU2 has taken the previous one.
-        guard WbMailbox.bleCommandChannelFree() else { return -1 }
+        // written once CPU2 has taken the previous one and no response can be
+        // waiting in it.
+        guard WbMailbox.bleCommandBufferFree() else { return -1 }
         let buffer = WbMailbox.bleCommandBuffer
         guard source.count <= buffer.count else { return -1 }
         buffer.copyMemory(from: source)
@@ -179,9 +180,10 @@ nonisolated(unsafe) private var wbTransport = HciTransportVtable(
 private let wbPreBufferSize = 6
 
 /// Hands one queued BLE event or ACL packet to BTstack. The length sent on is
-/// the packet's own, checked against the 258-byte serial view (events) and the
-/// ACL data limit (sheet section 10, Buffers); the size of the buffer CPU2 put
-/// the packet in is not known here.
+/// the packet's own. ACL data is limited to 251 bytes (sheet section 10,
+/// Buffers). An event's one length byte cannot exceed the fixed 258-byte serial
+/// view, so wbEventFits rejects nothing here; neither check knows the size of
+/// the buffer CPU2 put the packet in.
 private func wbDeliver(_ serial: UnsafeRawBufferPointer) {
     var type: UInt8 = 0
     var length = 0 // bytes after the type byte; 0 = not deliverable
@@ -217,7 +219,7 @@ private func wbDeliver(_ serial: UnsafeRawBufferPointer) {
 private func wbTransportStep() {
     while let packet = WbMailbox.takeSystemEvent() {
         if wbIsReadyEvent(WbMailbox.serialBytes(of: packet)) { wbBoot.readyEventSeen() }
-        WbMailbox.releaseEvent(packet)
+        if !WbMailbox.releaseEvent(packet) { break }
     }
 
     if wbBoot.state == .bleInitPending {
@@ -227,23 +229,23 @@ private func wbTransportStep() {
         if wbBoot.state == .ready { wbEmitTransportReady() }
     }
 
-    if wbCommandSentPending && WbMailbox.bleCommandChannelFree() {
-        wbCommandSentPending = false // first: the handler may send the next one
-        wbEmitPacketSent()
-    }
-
     if wbAclSentPending && WbMailbox.aclCanSend {
         wbAclSentPending = false // first: the handler may send the next one
         wbEmitPacketSent()
     }
 
     while let packet = WbMailbox.takeBleEvent() {
-        let serial = WbMailbox.serialBytes(of: packet)
-        let keep = wbIsBleCommandResponse(serial)
-        wbDeliver(serial)
-        // Command responses are not given back (sheet section 10, O5).
-        if !keep { WbMailbox.releaseEvent(packet) }
+        wbDeliver(WbMailbox.serialBytes(of: packet))
+        if !WbMailbox.releaseEvent(packet) { break }
     }
+
+    // After the events: the next command may overwrite a response among them.
+    if wbCommandSentPending && WbMailbox.bleCommandBufferFree() {
+        wbCommandSentPending = false // first: the handler may send the next one
+        wbEmitPacketSent()
+    }
+
+    if WbMailbox.takeQueueFault() { wbEmitHardwareError() }
 }
 
 /// Called once per scan from platform_glue.c's smk_platform_poll.

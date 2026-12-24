@@ -402,37 +402,32 @@ func smk_clock_init() {
 // The radio's low-speed/wakeup clock, needed only by the BLE path — called
 // from BleHidWb.swift's init_ble_hid before anything can release
 // CPU2, not from smk_clock_init() (nothing before BLE needs the backup
-// domain). Ported from the C code formerly in platform/ble_hid_wb.c;
-// mirrors ST's own SystemClock_Config for this board (BLE_HeartRate/Core/Src/main.c:
-// __HAL_RCC_LSEDRIVE_CONFIG(RCC_LSEDRIVE_LOW), RCC_OSCILLATORTYPE_LSE,
-// RFWakeUpClockSelection = RCC_RFWKPCLKSOURCE_LSE).
+// domain). Registers and fields: RM0434, the RCC_APB1ENR1, PWR_CR1, RCC_BDCR
+// and RCC_CSR register descriptions; bit positions as in stm32wb55xx.h.
 //
 // NUCLEO-WB55RG (MB1355) is fitted with a 32.768kHz LSE crystal (X3), so
 // this is expected to succeed on real hardware; like smk_clock_init() above
 // this is a fail-stop busy-wait with no timeout.
 @c
 func smk_enable_lse_and_rf_wakeup_clock() {
-    // RTCAPB clock gates access to the backup-domain registers (BDCR). The
-    // C original followed the |= with `(void)RCC->APB1ENR1;` — a volatile
-    // read-back ensuring the clock-enable has propagated before the
-    // backup-domain accesses below. swift-mmio reads are volatile, so this
-    // read-back (and every read below) is really issued, in program order
-    // — the store-forwarding/hoisting a plain `.pointee` read suffered in
-    // this function's first build cannot happen.
+    // RCC_APB1ENR1.RTCAPBEN (bit 10, RM0434): the RTC APB clock. The read-back
+    // makes the enable take effect before the backup-domain accesses below;
+    // swift-mmio reads are volatile, so it is really issued, in order.
     rcc.apb1enr1.modify { $0.rtcapben = true }
     _ = rcc.apb1enr1.read()
 
-    // Backup-domain writes are protected out of reset.
+    // PWR_CR1.DBP (bit 8, RM0434): RCC_BDCR is write-protected out of reset.
     pwr.cr1.modify { $0.dbp = true }
     while !pwr.cr1.read().dbp {}
 
     if !rcc.bdcr.read().lserdy {
-        // RCC_LSEDRIVE_LOW, ST's choice for this board.
+        // RCC_BDCR (RM0434): LSEDRV[4:3] = 00, low drive capability; LSEON
+        // (bit 0) starts the crystal; LSERDY (bit 1) reports it stable.
         rcc.bdcr.modify { $0.raw.lsedrv = 0 }
         rcc.bdcr.modify { $0.lseon = true }
         while !rcc.bdcr.read().lserdy {}
     }
 
-    // RFWKPSEL[1:0] = 01 -> LSE feeds the RF wakeup logic.
+    // RCC_CSR.RFWKPSEL[15:14] = 01 (RM0434): LSE clocks the RF wakeup logic.
     rcc.csr.modify { $0.raw.rfwkpsel = rccCsrRfwkpselLse }
 }
