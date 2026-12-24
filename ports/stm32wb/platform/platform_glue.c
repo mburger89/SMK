@@ -25,12 +25,8 @@ extern void app_main_swift(void); // shared entry point (Sources/smk/Main.swift)
 extern void kb_usb_task(void);    // pumps TinyUSB (Task 5, ports/stm32wb/UsbHid.swift)
 
 #ifdef SMK_HAS_REAL_BLE_HID_WB
-// Task 7 (platform/ble_hid_wb.c): one call per scan tick drives BTstack's
-// embedded run loop, which in turn polls the IPCC transport data source
-// (SHCI system events, the CPU2-ready -> SHCI_C2_BLE_Init transition, and
-// HCI event/ACL delivery into BTstack). Same cooperative-polling pattern as
-// ports/nrf52840/platform/platform_glue.c's sdc_transport_poll() +
-// btstack_run_loop_embedded_execute_once() pair.
+// ports/stm32wb/BleHidWb.swift: one call per scan hands what the IPCC
+// interrupts queued to BTstack and runs BTstack's embedded run loop once.
 extern void smk_ble_poll(void);
 extern void smk_bond_maintain(void); // idle-time spare bond-bank erase (ports/common/BtstackFlashBank.swift)
 #endif
@@ -56,24 +52,20 @@ void smk_platform_poll(void) {
 
 // --- Connection-mode config ------------------------------------------------
 // This board has real native-USB wired HID (Task 5) and now real BLE HID too
-// (Task 7, platform/ble_hid_wb.c). Wired stays the boot default, matching
+// (BleHidWb.swift). Wired stays the boot default, matching
 // ports/nrf52840/ and ports/rp2040/ — `toggle_conn` switches to BLE at
 // runtime.
 int smk_has_wired_bridge(void) { return 1; }
 int smk_default_mode_is_wired(void) { return 1; }
 
-// --- BLE HID stub (superseded by platform/ble_hid_wb.c since Task 7) -------
-// Sources/smk/Main.swift calls these unconditionally regardless of board.
+// --- BLE HID stub (superseded by BleHidWb.swift) ---------------------------
+// Sources/smk/Main.swift calls these regardless of board.
 // ports/stm32wb/CMakeLists.txt defines SMK_HAS_REAL_BLE_HID_WB for the whole
-// target now that ble_hid_wb.c provides the real definitions, so this block
-// compiles out — without the guard both files would define the same
-// C-linkage symbols and the link would fail with a multiple-definition
-// error. Same mechanism as ports/nrf52840/platform/platform_glue.c's
-// SMK_HAS_REAL_BLE_HID_SDC. Kept (rather than deleted) so the port still
-// builds if BLE is ever configured out.
+// target, so this block compiles out. Kept so the port still builds if BLE is
+// ever configured out.
 #ifndef SMK_HAS_REAL_BLE_HID_WB
 void init_ble_hid(void) {
-    // Stub — Task 7 (ble_hid_wb.c) provides the real implementation.
+    // Stub — BleHidWb.swift provides the real implementation.
 }
 
 void send_keyboard_report(uint8_t modifier, uint8_t *keycodes) {

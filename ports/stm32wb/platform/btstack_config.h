@@ -78,7 +78,7 @@
 // Not applicable to the IPCC mailbox transport (no real UART/USB dongle
 // negotiation happens), but harmless to keep for parity with the RP2040
 // config's timeout tuning. Unlike nRF52840, this port has a real 1ms
-// SysTick behind hal_time_ms() (see ble_hid_wb.c), so this timeout means
+// SysTick behind hal_time_ms() (see BleHidWb.swift), so this timeout means
 // real milliseconds here.
 #define HCI_RESET_RESEND_TIMEOUT_MS 1000
 

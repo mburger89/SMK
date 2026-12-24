@@ -24,19 +24,19 @@ struct WbQueue<M: WbWordMemory> {
     }
 
     private func next(_ node: UInt) -> UInt {
-        UInt(memory.load(node + UInt(WbLayout.queueNodeNextOffset)))
+        UInt(memory.load(node &+ UInt(WbLayout.queueNodeNextOffset)))
     }
 
     private func prev(_ node: UInt) -> UInt {
-        UInt(memory.load(node + UInt(WbLayout.queueNodePrevOffset)))
+        UInt(memory.load(node &+ UInt(WbLayout.queueNodePrevOffset)))
     }
 
     private func setNext(_ node: UInt, _ value: UInt) {
-        memory.store(UInt32(truncatingIfNeeded: value), node + UInt(WbLayout.queueNodeNextOffset))
+        memory.store(UInt32(truncatingIfNeeded: value), node &+ UInt(WbLayout.queueNodeNextOffset))
     }
 
     private func setPrev(_ node: UInt, _ value: UInt) {
-        memory.store(UInt32(truncatingIfNeeded: value), node + UInt(WbLayout.queueNodePrevOffset))
+        memory.store(UInt32(truncatingIfNeeded: value), node &+ UInt(WbLayout.queueNodePrevOffset))
     }
 
     func reset() {

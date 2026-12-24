@@ -36,92 +36,93 @@ enum WbSystemEvent {
 }
 
 /// Offsets and sizes of the shared tables, queues, packets and buffers, in bytes.
+/// Computed, not stored: stored ones are all linked into the image, used or not.
 enum WbLayout {
     // Reference table (section 2).
-    static let refTableSize = 40
-    static let refTableDeviceInfoOffset = 0x00
-    static let refTableBleTableOffset = 0x04
-    static let refTableThreadTableOffset = 0x08
-    static let refTableSystemTableOffset = 0x0C
-    static let refTableMemoryManagerTableOffset = 0x10
-    static let refTableTracesTableOffset = 0x14
-    static let refTableMacTableOffset = 0x18
-    static let refTableZigbeeTableOffset = 0x1C
-    static let refTableLldTestsTableOffset = 0x20
-    static let refTableBleLldTableOffset = 0x24
+    static var refTableSize: Int { 40 }
+    static var refTableDeviceInfoOffset: Int { 0x00 }
+    static var refTableBleTableOffset: Int { 0x04 }
+    static var refTableThreadTableOffset: Int { 0x08 }
+    static var refTableSystemTableOffset: Int { 0x0C }
+    static var refTableMemoryManagerTableOffset: Int { 0x10 }
+    static var refTableTracesTableOffset: Int { 0x14 }
+    static var refTableMacTableOffset: Int { 0x18 }
+    static var refTableZigbeeTableOffset: Int { 0x1C }
+    static var refTableLldTestsTableOffset: Int { 0x20 }
+    static var refTableBleLldTableOffset: Int { 0x24 }
 
     // BLE table (section 2).
-    static let bleTableSize = 16
-    static let bleTableCommandBufferOffset = 0x00
-    static let bleTableCommandStatusBufferOffset = 0x04
-    static let bleTableEventQueueOffset = 0x08
-    static let bleTableAclDataBufferOffset = 0x0C
+    static var bleTableSize: Int { 16 }
+    static var bleTableCommandBufferOffset: Int { 0x00 }
+    static var bleTableCommandStatusBufferOffset: Int { 0x04 }
+    static var bleTableEventQueueOffset: Int { 0x08 }
+    static var bleTableAclDataBufferOffset: Int { 0x0C }
 
     // System table (section 2).
-    static let systemTableSize = 8
-    static let systemTableCommandBufferOffset = 0x00
-    static let systemTableEventQueueOffset = 0x04
+    static var systemTableSize: Int { 8 }
+    static var systemTableCommandBufferOffset: Int { 0x00 }
+    static var systemTableEventQueueOffset: Int { 0x04 }
 
     // Memory manager table (section 2).
-    static let memoryManagerTableSize = 28
-    static let memoryManagerTableBleSpareOffset = 0x00
-    static let memoryManagerTableSystemSpareOffset = 0x04
-    static let memoryManagerTableEventPoolOffset = 0x08
-    static let memoryManagerTableEventPoolSizeOffset = 0x0C
-    static let memoryManagerTableFreeQueueOffset = 0x10
-    static let memoryManagerTableTracesPoolOffset = 0x14
-    static let memoryManagerTableTracesPoolSizeOffset = 0x18
+    static var memoryManagerTableSize: Int { 28 }
+    static var memoryManagerTableBleSpareOffset: Int { 0x00 }
+    static var memoryManagerTableSystemSpareOffset: Int { 0x04 }
+    static var memoryManagerTableEventPoolOffset: Int { 0x08 }
+    static var memoryManagerTableEventPoolSizeOffset: Int { 0x0C }
+    static var memoryManagerTableFreeQueueOffset: Int { 0x10 }
+    static var memoryManagerTableTracesPoolOffset: Int { 0x14 }
+    static var memoryManagerTableTracesPoolSizeOffset: Int { 0x18 }
 
     // Traces table (section 2).
-    static let tracesTableSize = 4
-    static let tracesTableQueueOffset = 0x00
+    static var tracesTableSize: Int { 4 }
+    static var tracesTableQueueOffset: Int { 0x00 }
 
     // Tables this port does not use, reserved and zeroed (section 10, O8).
-    static let threadTableSize = 16
-    static let macTableSize = 12
-    static let zigbeeTableSize = 12
-    static let lldTestsTableSize = 8
-    static let bleLldTableSize = 8
+    static var threadTableSize: Int { 16 }
+    static var macTableSize: Int { 12 }
+    static var zigbeeTableSize: Int { 12 }
+    static var lldTestsTableSize: Int { 8 }
+    static var bleLldTableSize: Int { 8 }
 
     // Device info table, written by CPU2 (section 2; size: section 10, O9).
-    static let deviceInfoTableSize = 32
-    static let deviceInfoSafeBootVersionOffset = 0x00
-    static let deviceInfoFusVersionOffset = 0x04
-    static let deviceInfoFusMemorySizeOffset = 0x08
-    static let deviceInfoFusInfoOffset = 0x0C
-    static let deviceInfoWirelessVersionOffset = 0x10
-    static let deviceInfoWirelessMemorySizeOffset = 0x14
-    static let deviceInfoInfoStackOffset = 0x18
-    static let deviceInfoReservedOffset = 0x1C
+    static var deviceInfoTableSize: Int { 32 }
+    static var deviceInfoSafeBootVersionOffset: Int { 0x00 }
+    static var deviceInfoFusVersionOffset: Int { 0x04 }
+    static var deviceInfoFusMemorySizeOffset: Int { 0x08 }
+    static var deviceInfoFusInfoOffset: Int { 0x0C }
+    static var deviceInfoWirelessVersionOffset: Int { 0x10 }
+    static var deviceInfoWirelessMemorySizeOffset: Int { 0x14 }
+    static var deviceInfoInfoStackOffset: Int { 0x18 }
+    static var deviceInfoReservedOffset: Int { 0x1C }
 
     // Queue head and node header (section 3).
-    static let queueNodeSize = 8
-    static let queueNodeNextOffset = 0
-    static let queueNodePrevOffset = 4
+    static var queueNodeSize: Int { 8 }
+    static var queueNodeNextOffset: Int { 0 }
+    static var queueNodePrevOffset: Int { 4 }
 
     // Packets; offsets from the start of the list header (section 4).
-    static let packetHeaderSize = 8
-    static let packetTypeOffset = 8
-    static let commandPacketOpcodeOffset = 9
-    static let commandPacketLengthOffset = 11
-    static let commandPacketParametersOffset = 12
-    static let eventPacketCodeOffset = 9
-    static let eventPacketLengthOffset = 10
-    static let eventPacketPayloadOffset = 11
-    static let aclPacketHandleOffset = 9
-    static let aclPacketLengthOffset = 11
-    static let aclPacketDataOffset = 13
-    static let maxParameterLength = 255
-    static let maxAclDataLength = 251
+    static var packetHeaderSize: Int { 8 }
+    static var packetTypeOffset: Int { 8 }
+    static var commandPacketOpcodeOffset: Int { 9 }
+    static var commandPacketLengthOffset: Int { 11 }
+    static var commandPacketParametersOffset: Int { 12 }
+    static var eventPacketCodeOffset: Int { 9 }
+    static var eventPacketLengthOffset: Int { 10 }
+    static var eventPacketPayloadOffset: Int { 11 }
+    static var aclPacketHandleOffset: Int { 9 }
+    static var aclPacketLengthOffset: Int { 11 }
+    static var aclPacketDataOffset: Int { 13 }
+    static var maxParameterLength: Int { 255 }
+    static var maxAclDataLength: Int { 251 }
 
     // Buffer sizes (section 4; this project's choices in section 10).
-    static let commandBufferSize = 267
-    static let commandStatusBufferSize = 15
-    static let eventPacketMaxSize = 266
-    static let eventPoolSize = 1340
-    static let systemCommandBufferSize = 267
-    static let spareEventBufferSize = 266
-    static let aclBufferSize = 264
+    static var commandBufferSize: Int { 267 }
+    static var commandStatusBufferSize: Int { 15 }
+    static var eventPacketMaxSize: Int { 266 }
+    static var eventPoolSize: Int { 1340 }
+    static var systemCommandBufferSize: Int { 267 }
+    static var spareEventBufferSize: Int { 266 }
+    static var aclBufferSize: Int { 264 }
 }
 
 /// The BLE_Init parameter block (sections 8, 10 O1 and 11), one property per

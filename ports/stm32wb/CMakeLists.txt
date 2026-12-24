@@ -16,14 +16,10 @@ endif()
 if(NOT DEFINED ENV{BTSTACK_PATH})
     message(FATAL_ERROR "BTSTACK_PATH not set. See CLAUDE.md's STM32WB Prerequisites section.")
 endif()
-if(NOT DEFINED ENV{STM32CUBEWB_PATH})
-    message(FATAL_ERROR "STM32CUBEWB_PATH not set. See CLAUDE.md's STM32WB Prerequisites section.")
-endif()
 set(CMSIS_WB_PATH "$ENV{CMSIS_WB_PATH}")
 set(CMSIS_CORE_PATH "$ENV{CMSIS_CORE_PATH}")
 set(TINYUSB_PATH "$ENV{TINYUSB_PATH}")
 set(BTSTACK_PATH "$ENV{BTSTACK_PATH}")
-set(STM32CUBEWB_PATH "$ENV{STM32CUBEWB_PATH}")
 set(CMSIS_WB_INCLUDE "${CMSIS_WB_PATH}/Include")
 set(CMSIS_WB_GCC "${CMSIS_WB_PATH}/Source/Templates/gcc")
 set(CMSIS_WB_TEMPLATES "${CMSIS_WB_PATH}/Source/Templates")
@@ -146,13 +142,12 @@ set(swift_srcs
     "${CMAKE_CURRENT_SOURCE_DIR}/GPIOInit.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/FlashBackend.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/UsbHid.swift"
-    # IPCC hardware layer for the vendored mailbox transport (Task 6). Not
-    # called by anything yet — Task 7 wires up the real CPU2 boot sequence.
-    # Swift rather than C (the brief left this open): every HW_IPCC_* entry
-    # point is void(void) apart from one function-pointer argument, and the
-    # two IRQ vectors are the same @c weak-symbol override this port's
-    # UsbHid.swift already uses. See that file's header comment.
-    "${CMAKE_CURRENT_SOURCE_DIR}/HwIpcc.swift"
+    # CPU1/CPU2 mailbox, system commands and the BLE transport.
+    "${CMAKE_CURRENT_SOURCE_DIR}/WbMailbox.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/WbShci.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/BleHidWb.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/WbMailboxCodec.swift"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/WbMailboxLogic.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/Modifier.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/Debounce.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/KeyBitset.swift"
@@ -177,7 +172,7 @@ set(swift_srcs
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/LEDChain.swift"
     "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/KeymapProtocol.swift"
     # Shared BTstack HID-over-GATT logic (GATT/SM/adv setup, packet handler,
-    # send_keyboard_report) — platform/ble_hid_wb.c keeps only the
+    # send_keyboard_report) — BleHidWb.swift keeps only the
     # IPCC/CPU2 transport bring-up and calls smk_ble_hid_gatt_setup().
     "${CMAKE_CURRENT_SOURCE_DIR}/../common/BleHidGatt.swift"
     # LE bond persistence: hal_flash_bank_t over the two bond banks, for
@@ -226,56 +221,6 @@ add_custom_command(
     VERBATIM
 )
 
-# ---------------------------------------------------------------------------
-# IPCC mailbox transport layer (Task 6).
-#
-# platform/{tl.h,tl_mbox.c,mbox_def.h,hci_tl.c,hci_tl.h,hci_tl_if.c,
-# shci_tl.c,shci_tl.h,shci_tl_if.c,shci.c,shci.h,stm_list.c,stm_list.h,
-# stm32_wpan_common.h,hw.h} are vendored BYTE-FOR-BYTE from STM32CubeWB
-# v1.24.0 (Middlewares/ST/STM32_WPAN/...); their ST copyright headers are
-# preserved and no line of any of them was modified. Every adaptation this
-# project needed lives instead in four small project-local headers that
-# stand in for CubeMX-generated ones the vendored files #include:
-# tl_dbg_conf.h, utilities_common.h, ble_common.h, ble_const.h — each
-# carries a header comment explaining exactly what it replaces and why.
-#
-# platform/cortex_m_intrinsics.c is new (not vendored): the four CMSIS core
-# intrinsics HwIpcc.swift can't bind to from Swift.
-#
-# Nothing calls any of this yet — this is the "prove it compiles and links
-# standalone" scope, same as the nRF52840 port's own Task 6. Task 7 calls
-# TL_Init()/TL_BLE_Init()/shci_init()/SHCI_C2_BLE_Init() for real.
-#
-# TASK 7 UPDATE — platform/hci_tl.c and platform/hci_tl_if.c are vendored on
-# disk but deliberately NOT built. Two independent hard reasons, both found
-# by reading the real vendored code (full write-up in ble_hid_wb.c's header
-# comment):
-#   1. hci_tl.c:68 defines `void hci_init(void(*)(void*), void*)`, colliding
-#      with BTstack src/hci.c's `void hci_init(const hci_transport_t*,
-#      const void*)`. Both are unconditionally in the link -> duplicate
-#      symbol.
-#   2. hci_tl.c:275-289 routes HCI Command Complete/Status events into a
-#      private queue drained only by ST's own blocking hci_send_req() API,
-#      which BTstack never calls — BTstack is the HCI host here and needs
-#      every event.
-# BTstack's own reference port for this exact chip makes the same call:
-# ~/btstack/port/stm32-wb55xx-nucleo-freertos/Makefile:91-96 builds shci_tl.c,
-# shci_tl_if.c, tl_mbox.c, shci.c and stm_list.c — and no hci_tl.c.
-# Consequence: of the two application-layer callbacks Task 6 left
-# deliberately unstubbed, only shci_notify_asynch_evt() still has a caller
-# (shci_tl.c:127/142/230); it is implemented in ble_hid_wb.c.
-# platform/ble_common.h and platform/ble_const.h existed solely to satisfy
-# hci_tl.c's #includes and are now unused; left in place as part of Task 6's
-# vendoring record.
-set(stm32wb_ipcc_srcs
-    platform/tl_mbox.c
-    platform/stm_list.c
-    platform/shci.c
-    platform/shci_tl.c
-    platform/shci_tl_if.c
-    platform/cortex_m_intrinsics.c
-)
-
 set(c_srcs
     platform/platform_glue.c
     # Shared across all TinyUSB/Embedded-Swift ports — see ports/common/
@@ -286,7 +231,8 @@ set(c_srcs
     ../common/smk_hid_gatt_data.c
     # BTstack TLV instance (flash-bank bonds, or the none fallback).
     ../common/smk_btstack_tlv.c
-    ${stm32wb_ipcc_srcs}
+    # PRIMASK, SEV/WFE and barrier wrappers for the Swift sources.
+    platform/cortex_m_intrinsics.c
 )
 
 add_executable(smk_stm32wb
@@ -326,9 +272,7 @@ target_sources(smk_stm32wb PRIVATE
 )
 
 # ---------------------------------------------------------------------------
-# Task 7: CPU2 boot + hci_transport_t bridge + BTstack HID-over-GATT.
-# See platform/ble_hid_wb.c's header comment for the transport design and for
-# why the vendored hci_tl.c is not in the build.
+# BTstack HID-over-GATT. The CPU2 transport under it is BleHidWb.swift.
 # ---------------------------------------------------------------------------
 
 # Generate smk_hid.h from smk_hid.gatt (byte-identical to the RP2040 and
@@ -350,14 +294,8 @@ add_custom_command(
 add_custom_target(smk_stm32wb_gatt_header DEPENDS "${STM32WB_GATT_HEADER}")
 add_dependencies(smk_stm32wb smk_stm32wb_gatt_header)
 
-# NOTE on include-path ordering (the warning Task 6 left in
-# platform/{ble_common,ble_const,utilities_common,tl_dbg_conf}.h): BTstack's
-# checkout also vendors a full ST HAL tree under
-# ~/btstack/port/stm32-wb55xx-nucleo-freertos/Drivers/, whose Middlewares
-# copy contains real ST headers with those same four filenames. Only
-# ${BTSTACK_PATH}/src, /platform/embedded and /3rd-party/* are added below —
-# nothing from that port/ subtree — so Task 6's stand-ins are not shadowed
-# and the vendored .c files stay byte-identical to upstream.
+# Only ${BTSTACK_PATH}/src, /platform/embedded and /3rd-party/*: nothing from
+# BTstack's port/ subtree, which carries its own ST HAL tree.
 target_include_directories(smk_stm32wb PRIVATE
     "${BTSTACK_PATH}/src"
     "${BTSTACK_PATH}/platform/embedded"
@@ -408,14 +346,10 @@ target_sources(smk_stm32wb PRIVATE
     "${BTSTACK_PATH}/platform/embedded/btstack_run_loop_embedded.c"
     "${BTSTACK_PATH}/3rd-party/rijndael/rijndael.c"     # AES (ENABLE_SOFTWARE_AES128)
     "${BTSTACK_PATH}/3rd-party/micro-ecc/uECC.c"        # ECC (ENABLE_MICRO_ECC_FOR_LE_SECURE_CONNECTIONS)
-    platform/ble_hid_wb.c
 )
 
-# Disables platform_glue.c's Task-4 init_ble_hid()/send_keyboard_report()
-# stubs now that ble_hid_wb.c defines them for real, and enables that file's
-# smk_ble_poll() call in smk_platform_poll. Applies to every source in the target,
-# not just this line's neighbours — same mechanism as
-# ports/nrf52840/CMakeLists.txt's SMK_HAS_REAL_BLE_HID_SDC.
+# Disables platform_glue.c's init_ble_hid()/send_keyboard_report() stubs (the
+# real ones are Swift) and enables its smk_ble_poll() call in smk_platform_poll.
 target_compile_definitions(smk_stm32wb PRIVATE SMK_HAS_REAL_BLE_HID_WB)
 
 add_custom_command(TARGET smk_stm32wb POST_BUILD

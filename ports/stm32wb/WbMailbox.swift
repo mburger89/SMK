@@ -8,9 +8,10 @@
 // that hands a buffer to this core. It is an opaque C call, so it also stops
 // the compiler moving the plain buffer accesses across it.
 
-// cortex_m_intrinsics.c
-@_extern(c, "smk_irq_disable_save") private func wbIrqDisableSave() -> UInt32
-@_extern(c, "smk_irq_restore") private func wbIrqRestore(_ primask: UInt32)
+// cortex_m_intrinsics.c. The PRIMASK pair is the port's only declaration of it
+// (also used by FlashBackend.swift and BleHidWb.swift).
+@_extern(c, "smk_irq_disable_save") func smk_irq_disable_save() -> UInt32
+@_extern(c, "smk_irq_restore") func smk_irq_restore(_ primask: UInt32)
 @_extern(c, "smk_cpu_sev") private func wbSev()
 @_extern(c, "smk_cpu_wfe") private func wbWfe()
 @_extern(c, "smk_dmb") private func wbDmb()
@@ -117,8 +118,9 @@ private let shared = WbVolatileMemory()
 // wbClear() checks each size against WbLayout.
 
 // Reference table: 40 bytes, alone in its section so it sits at the SRAM2a base.
+// Not private: tools/build_all.sh looks its address up by name.
 @section("MAPPING_TABLE")
-nonisolated(unsafe) private var wbRefTable: InlineArray<10, UInt32> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+nonisolated(unsafe) var wbRefTable: InlineArray<10, UInt32> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 
 // Device info table, 32 bytes, written by CPU2.
 @section("MB_MEM1")
@@ -247,16 +249,22 @@ nonisolated(unsafe) private var wbFlags: InlineArray<2, UInt32> = [0, 0]
 }
 
 /// Zeroes a shared object, which must hold at least `bytes`.
-private func wbClear<T>(_ storage: inout T, _ bytes: Int) {
+@inline(__always) private func wbClear<T>(_ storage: inout T, _ bytes: Int) {
     precondition(MemoryLayout<T>.size >= bytes)
-    let base = wbAddress(&storage)
-    for offset in stride(from: 0, to: MemoryLayout<T>.size, by: 4) {
-        shared.store(0, base + UInt(offset))
+    wbZero(wbAddress(&storage), MemoryLayout<T>.size)
+}
+
+/// One out-of-line loop for every object wbClear() is called on.
+@inline(never) private func wbZero(_ base: UInt, _ size: Int) {
+    var offset = 0
+    while offset < size {
+        shared.store(0, base &+ UInt(offset))
+        offset &+= 4
     }
 }
 
 @inline(__always) private func wbPointer(_ address: UInt, _ offset: Int, _ value: UInt) {
-    shared.store(UInt32(truncatingIfNeeded: value), address + UInt(offset))
+    shared.store(UInt32(truncatingIfNeeded: value), address &+ UInt(offset))
 }
 
 @inline(__always) private func wbQueue(_ head: UInt) -> WbQueue<WbVolatileMemory> {
@@ -264,8 +272,8 @@ private func wbClear<T>(_ storage: inout T, _ bytes: Int) {
 }
 
 private var bleLocal: WbQueue<WbVolatileMemory> { wbQueue(wbAddress(&wbLocalQueues)) }
-private var systemLocal: WbQueue<WbVolatileMemory> { wbQueue(wbAddress(&wbLocalQueues) + 8) }
-private var releaseLocal: WbQueue<WbVolatileMemory> { wbQueue(wbAddress(&wbLocalQueues) + 16) }
+private var systemLocal: WbQueue<WbVolatileMemory> { wbQueue(wbAddress(&wbLocalQueues) &+ 8) }
+private var releaseLocal: WbQueue<WbVolatileMemory> { wbQueue(wbAddress(&wbLocalQueues) &+ 16) }
 
 /// Set by the TX interrupt once CPU2 has written the system response.
 private var systemResponseReady: Register<WbWord32> {
@@ -274,7 +282,7 @@ private var systemResponseReady: Register<WbWord32> {
 
 /// Non-zero from sendAcl() until CPU2 acknowledges the packet.
 private var aclPending: Register<WbWord32> {
-    Register(unsafeAddress: wbAddress(&wbFlags) + 4)
+    Register(unsafeAddress: wbAddress(&wbFlags) &+ 4)
 }
 
 private func wbBuffer(_ address: UInt, _ count: Int) -> UnsafeMutableRawBufferPointer {
@@ -283,9 +291,9 @@ private func wbBuffer(_ address: UInt, _ count: Int) -> UnsafeMutableRawBufferPo
 
 /// Removes the head of a queue the RX interrupt appends to.
 private func wbTake(_ queue: WbQueue<WbVolatileMemory>) -> UnsafeMutableRawPointer? {
-    let primask = wbIrqDisableSave()
+    let primask = smk_irq_disable_save()
     let node = queue.removeHead()
-    wbIrqRestore(primask)
+    smk_irq_restore(primask)
     guard let node else { return nil }
     return UnsafeMutableRawPointer(bitPattern: node)
 }
@@ -383,16 +391,16 @@ enum WbMailbox {
     static func startCpu2() {
         ipcc.c1cr.write { $0.value = 1 << 0 | 1 << 16 } // RXOIE, TXFIE
         nvic.iser1.write { $0.value = nvicIpccBits }
-        let primask = wbIrqDisableSave()
+        let primask = smk_irq_disable_save()
         unmask(rxBit(chSystem))
-        wbIrqRestore(primask)
+        smk_irq_restore(primask)
 
         let manager = wbAddress(&wbMemoryManagerTable)
         wbQueue(wbAddress(&wbFreeQueue)).reset()
         wbPointer(manager, WbLayout.memoryManagerTableBleSpareOffset, wbAddress(&wbBleSpareEvent))
         wbPointer(manager, WbLayout.memoryManagerTableSystemSpareOffset, wbAddress(&wbSystemSpareEvent))
         wbPointer(manager, WbLayout.memoryManagerTableEventPoolOffset, wbAddress(&wbEventPool))
-        shared.store(UInt32(WbLayout.eventPoolSize), manager + UInt(WbLayout.memoryManagerTableEventPoolSizeOffset))
+        shared.store(UInt32(WbLayout.eventPoolSize), manager &+ UInt(WbLayout.memoryManagerTableEventPoolSizeOffset))
         wbPointer(manager, WbLayout.memoryManagerTableFreeQueueOffset, wbAddress(&wbFreeQueue))
 
         // The boot step (section 10, O11): the tables must be in memory first.
@@ -413,9 +421,9 @@ enum WbMailbox {
         wbPointer(ble, WbLayout.bleTableEventQueueOffset, wbAddress(&wbBleEventQueue))
         wbPointer(ble, WbLayout.bleTableAclDataBufferOffset, wbAddress(&wbAclData))
         wbDmb()
-        let again = wbIrqDisableSave()
+        let again = smk_irq_disable_save()
         unmask(rxBit(chBle))
-        wbIrqRestore(again)
+        smk_irq_restore(again)
     }
 
     // MARK: HCI out
@@ -456,11 +464,11 @@ enum WbMailbox {
     static func sendAcl() {
         wbBuffer(wbAddress(&wbAclData), WbLayout.aclBufferSize)[WbLayout.packetTypeOffset] =
             WbPacketType.aclData
-        let primask = wbIrqDisableSave()
+        let primask = smk_irq_disable_save()
         aclPending.write { $0.value = 1 }
         setFlag(chAcl)
         unmask(txBit(chAcl)) // after the flag: a free channel interrupts at once
-        wbIrqRestore(primask)
+        smk_irq_restore(primask)
     }
 
     /// False from sendAcl() until CPU2 has acknowledged the packet.
@@ -494,19 +502,19 @@ enum WbMailbox {
     /// packet and BLE event must come here once, except BLE command complete
     /// and command status events (sheet section 10, O5).
     static func releaseEvent(_ packet: UnsafeMutableRawPointer) {
-        let primask = wbIrqDisableSave()
+        let primask = smk_irq_disable_save()
         releaseLocal.insertTail(UInt(bitPattern: packet))
         wbFlushReleases()
-        wbIrqRestore(primask)
+        smk_irq_restore(primask)
     }
 
     // MARK: System channel (used by WbHardwareSystemPort)
 
     fileprivate static func postSystemCommand(opcode: UInt16, payload: UnsafeRawBufferPointer) {
-        let primask = wbIrqDisableSave()
+        let primask = smk_irq_disable_save()
         mask(txBit(chSystem))
         systemResponseReady.write { $0.value = 0 }
-        wbIrqRestore(primask)
+        smk_irq_restore(primask)
         // Refused: nothing is sent, so the client times out.
         guard payload.count <= WbLayout.maxParameterLength else { return }
 
@@ -519,10 +527,10 @@ enum WbMailbox {
         buffer[WbLayout.commandPacketLengthOffset] = UInt8(truncatingIfNeeded: payload.count)
         for i in 0..<payload.count { buffer[WbLayout.commandPacketParametersOffset + i] = payload[i] }
 
-        let again = wbIrqDisableSave()
+        let again = smk_irq_disable_save()
         setFlag(chSystem)
         unmask(txBit(chSystem)) // after the flag: a free channel interrupts at once
-        wbIrqRestore(again)
+        smk_irq_restore(again)
     }
 
     /// nil until CPU2 has released the channel, then non-nil once per post.

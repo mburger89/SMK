@@ -4,14 +4,14 @@
 //   - pico_w / pico2_w  (ports/rp2040, transport: cyw43_arch — BleHidPicoW.swift)
 //   - smk_kbd_rp2040    (ports/rp2040, transport: CYW43439 over UART — BleHidKbdUart.swift)
 //   - nrf52840          (transport: SoftDevice Controller — platform/ble_hid_sdc.c)
-//   - stm32wb           (transport: CPU2 over IPCC — platform/ble_hid_wb.c)
+//   - stm32wb           (transport: CPU2 over IPCC — BleHidWb.swift)
 // The ESP32-C6 build is NOT one of them — its BLE HID is NimBLE-based
 // (Sources/smk/BleHelper.swift + Sources/components/ble_helper.c).
 //
 // This file used to exist as four near-verbatim copies: the HID-over-GATT
 // halves of BleHidPicoW.swift (where the layout/constant verification notes
 // below were first established — see that file's git history for the full
-// story), BleHidKbdUart.swift, ble_hid_sdc.c, and ble_hid_wb.c. Each port
+// story), BleHidKbdUart.swift, ble_hid_sdc.c, and BleHidWb.swift. Each port
 // keeps only its transport bring-up and calls smk_ble_hid_gatt_setup() once
 // its HCI transport is registered (after hci_init(); this function ends
 // with hci_power_control(HCI_POWER_ON)).
@@ -290,7 +290,7 @@ private func packetHandler(_ packetType: UInt8, _ channel: UInt16, _ packet: Uns
 // once, after the port's HCI transport is fully registered (hci_init() has
 // run) — hci_power_control(HCI_POWER_ON) at the end is what triggers the
 // transport's own init/boot sequence. @c so the C transport files
-// (ble_hid_sdc.c, ble_hid_wb.c) can call it; the RP2040 Swift transports
+// (BleHidSdc.swift, BleHidWb.swift) can call it; the RP2040 Swift transports
 // call it same-module.
 @c
 func smk_ble_hid_gatt_setup() {

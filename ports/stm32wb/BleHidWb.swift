@@ -28,10 +28,6 @@ func btstack_run_loop_embedded_execute_once()
 @_extern(c, "hci_init")
 func hci_init(_ transport: UnsafeRawPointer?, _ transportConfig: UnsafeRawPointer?)
 
-// cortex_m_intrinsics.c
-@_extern(c, "smk_irq_disable_save") private func wbHalIrqDisableSave() -> UInt32
-@_extern(c, "smk_irq_restore") private func wbHalIrqRestore(_ primask: UInt32)
-
 // hci_transport_t (btstack/src/hci_transport.h): name pointer + 9 function
 // pointers in declaration order, the same mirror as BleHidSdc.swift's.
 struct HciTransportVtable {
@@ -140,7 +136,7 @@ private func wbTransportSendPacket(_ packetType: UInt8, _ packet: UnsafeMutableP
         // written once CPU2 has taken the previous one.
         guard WbMailbox.bleCommandChannelFree() else { return -1 }
         let buffer = WbMailbox.bleCommandBuffer
-        guard source.count <= buffer.count else { break }
+        guard source.count <= buffer.count else { return -1 }
         buffer.copyMemory(from: source)
         WbMailbox.sendBleCommand()
         // smk_ble_poll() reports it sent once CPU2 has taken it: BTstack then
@@ -150,7 +146,7 @@ private func wbTransportSendPacket(_ packetType: UInt8, _ packet: UnsafeMutableP
     case hciAclDataPacket:
         guard WbMailbox.aclCanSend else { return -1 }
         let buffer = WbMailbox.aclBuffer
-        guard source.count <= buffer.count else { break }
+        guard source.count <= buffer.count else { return -1 }
         buffer.copyMemory(from: source)
         WbMailbox.sendAcl()
         // smk_ble_poll() reports it sent once CPU2 has acknowledged.
@@ -248,15 +244,15 @@ func smk_ble_poll() {
 func hal_time_ms() -> UInt32 { smk_now_ms() }
 
 @c
-func hal_cpu_disable_irqs() { _ = wbHalIrqDisableSave() }
+func hal_cpu_disable_irqs() { _ = smk_irq_disable_save() }
 
 @c
-func hal_cpu_enable_irqs() { wbHalIrqRestore(0) }
+func hal_cpu_enable_irqs() { smk_irq_restore(0) }
 
 /// Does not sleep: the scan loop busy-polls (see the SysTick clock note in
 /// CLAUDE.md).
 @c
-func hal_cpu_enable_irqs_and_sleep() { wbHalIrqRestore(0) }
+func hal_cpu_enable_irqs_and_sleep() { smk_irq_restore(0) }
 
 // --- Bring-up ----------------------------------------------------------------
 

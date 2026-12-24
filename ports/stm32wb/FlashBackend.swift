@@ -27,8 +27,8 @@
 // waits on hardware state (semaphores 2 and 7, PESD) have a 1-2 s timeout, and
 // a timeout before an op starts leaves that unit untouched, so a failed
 // COMMIT keeps the old keymap. The two SHCI calls (SetFlashActivityControl,
-// EraseActivity) are bounded to 2 s each by the strong shci_cmd_resp_wait in
-// ble_hid_wb.c (as is SHCI_C2_BLE_Init). On such a timeout CPU2 is latched
+// EraseActivity) are bounded to 2 s each by WbSystemClient (as is BLE_Init),
+// reached through WbShci. On such a timeout CPU2 is latched
 // "unresponsive" (smk_wb_cpu2_unresponsive) and every later erase/program run
 // is refused (returns false, the store keeps its old keymap) WITHOUT sending
 // any further SHCI command: a late answer from CPU2 to the timed-out command
@@ -47,25 +47,6 @@
 
 @_extern(c, "smk_isb")
 func smk_isb()
-
-@_extern(c, "smk_wb_cpu2_ready")
-func smk_wb_cpu2_ready() -> Int32
-
-@_extern(c, "smk_wb_cpu2_unresponsive")
-func smk_wb_cpu2_unresponsive() -> Int32
-
-// shci.h: SHCI_CmdStatus_t, SHCI_EraseActivity_t and
-// SHCI_C2_SET_FLASH_ACTIVITY_CONTROL_Source_t are 1-byte enums (short enums,
-// like every ARM-target enum here); SHCI_Success == 0.
-@_extern(c, "SHCI_C2_FLASH_EraseActivity")
-func SHCI_C2_FLASH_EraseActivity(_ activity: UInt8) -> UInt8
-
-@_extern(c, "SHCI_C2_SetFlashActivityControl")
-func SHCI_C2_SetFlashActivityControl(_ source: UInt8) -> UInt8
-
-private let shciEraseActivityOff: UInt8 = 0
-private let shciEraseActivityOn: UInt8 = 1
-private let shciFlashActivityControlSem7: UInt8 = 1
 
 private let flashKey1: UInt32 = 0x4567_0123
 private let flashKey2: UInt32 = 0xCDEF_89AB
@@ -230,8 +211,8 @@ private struct FlashGroup {
         if cpu2 && !activityControlTried {
             activityControlTried = true
             // SEM7 is preferred: CPU1 never starts an op CPU2 has not cleared.
-            // Anything but SHCI_Success leaves the default PES mode (R4).
-            sem7Mode = SHCI_C2_SetFlashActivityControl(shciFlashActivityControlSem7) == 0
+            // Any non-zero status leaves the default PES mode (R4).
+            sem7Mode = WbShci.setFlashActivityControlSem7() == 0
             if smk_wb_cpu2_unresponsive() != 0 { return nil }
         }
         guard smk_stm32wb_hsem_lock(UInt32(hsemSemFlash), sem2TimeoutMs) != 0 else { return nil }
@@ -239,7 +220,7 @@ private struct FlashGroup {
         flash.srRaw.write { $0.value = srClearMask }
         flashUnlock()
         if erase && cpu2 {
-            _ = SHCI_C2_FLASH_EraseActivity(shciEraseActivityOn)
+            _ = WbShci.flashEraseActivity(on: true)
             if smk_wb_cpu2_unresponsive() != 0 {
                 // Timed out with the flash unlocked and semaphore 2 held:
                 // give both back and fail the run before any unit starts.
@@ -276,7 +257,7 @@ private struct FlashGroup {
         smk_stm32wb_flash_wait_idle()
         flash.cr.write { $0.value = 0 }
         flushCaches()
-        if erase && cpu2 { _ = SHCI_C2_FLASH_EraseActivity(shciEraseActivityOff) }
+        if erase && cpu2 { _ = WbShci.flashEraseActivity(on: false) }
         flashLock()
         hsemRelease(hsemSemFlash)
     }

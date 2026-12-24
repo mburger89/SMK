@@ -30,7 +30,7 @@
 //
 // Polls read swift-mmio registers (volatile), so empty loop bodies are correct here.
 //
-// The RCC and PWR register blocks below are shared with HwIpcc.swift,
+// The RCC and PWR register blocks below are shared with WbMailbox.swift,
 // GPIOInit.swift and UsbHid.swift (this target compiles flat into one
 // module, so each block is declared exactly once, here). Every bit field
 // is declared @ReadWrite even where the hardware bit is read-only (HSERDY,
@@ -189,7 +189,7 @@ struct RCC_CR {
 // AHB2ENR (0x4C): GPIOAEN bit 0, GPIOBEN bit 1 (RCC_AHB2ENR_GPIOAEN_Pos /
 // RCC_AHB2ENR_GPIOBEN_Pos) — used by UsbHid.swift and GPIOInit.swift.
 // AHB3ENR (0x50) and C2AHB3ENR (0x150) both carry IPCCEN at bit 20
-// (RCC_AHB3ENR_IPCCEN_Pos / RCC_C2AHB3ENR_IPCCEN_Pos) — used by HwIpcc.swift.
+// (RCC_AHB3ENR_IPCCEN_Pos / RCC_C2AHB3ENR_IPCCEN_Pos) — used by WbMailbox.swift.
 @Register(bitWidth: 32)
 struct RCC_AHB2ENR {
     @ReadWrite(bits: 0..<1, as: Bool.self) var gpioaen: GPIOAEN
@@ -262,7 +262,7 @@ struct PWR_SR2 {
 
 // PWR_CR2 USV (bit 10) — VDDUSB supply valid, used by UsbHid.swift (see the
 // comment there). PWR_CR4 C2BOOT (bit 15) — releases CPU2 from reset, used
-// by HwIpcc.swift.
+// by WbMailbox.swift.
 @Register(bitWidth: 32)
 struct PWR_CR2 {
     @ReadWrite(bits: 10..<11, as: Bool.self) var usv: USV
@@ -400,7 +400,7 @@ func smk_clock_init() {
 }
 
 // The radio's low-speed/wakeup clock, needed only by the BLE path — called
-// from platform/ble_hid_wb.c's init_ble_hid() before anything can release
+// from BleHidWb.swift's init_ble_hid before anything can release
 // CPU2, not from smk_clock_init() (nothing before BLE needs the backup
 // domain). Ported from that file's former C implementation; mirrors ST's own
 // SystemClock_Config for this board (BLE_HeartRate/Core/Src/main.c:

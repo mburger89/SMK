@@ -1,5 +1,5 @@
 // Non-inline wrappers for the Cortex-M core intrinsics
-// ports/stm32wb/HwIpcc.swift needs but Embedded Swift cannot express.
+// ports/stm32wb/*.swift need but Embedded Swift cannot express.
 // (MMIO itself is not here: register access goes through swift-mmio, whose
 // read()/write/modify are volatile — see CLAUDE.md.)
 //
@@ -12,19 +12,15 @@
 // wraps pico-sdk's `static inline` interrupt-disable functions for
 // ports/rp2040/FlashBackend.swift, and ports/rp2040/platform/gpio_init_wrappers.c.
 //
-// Everything else in the IPCC hardware layer — every register poke, the
-// channel dispatch, the NVIC enables, both IRQ vectors — is Swift
-// (ports/stm32wb/HwIpcc.swift), per this project's Swift-first preference.
-// This file is deliberately as small as that preference allows.
+// The mailbox itself (every register access, both IRQ vectors) is Swift
+// (ports/stm32wb/WbMailbox.swift); this file is as small as that allows.
 
 #include <stdint.h>
 #include "stm32wbxx.h"
 
-// Critical section around read-modify-write of IPCC->C1MR, which is touched
-// from both thread context (HW_IPCC_*_Init / *_SendCmd) and from the IPCC
-// ISR (HW_IPCC_*_Handler). ST's own hw_ipcc.c wraps exactly the same writes
-// in UTILS_ENTER_CRITICAL_SECTION()/UTILS_EXIT_CRITICAL_SECTION(), which
-// expand to this PRIMASK save/disable/restore pair.
+// PRIMASK critical section: around the mailbox's read-modify-writes and queue
+// moves shared with the IPCC interrupts, around one flash unit
+// (FlashBackend.swift), and BTstack's hal_cpu_disable_irqs.
 uint32_t smk_irq_disable_save(void) {
     uint32_t primask = __get_PRIMASK();
     __disable_irq();
@@ -35,11 +31,9 @@ void smk_irq_restore(uint32_t primask) {
     __set_PRIMASK(primask);
 }
 
-// Send-event / wait-for-event pair used by HW_IPCC_Enable() to wake CPU2:
-// __SEV() sets this CPU's internal event flag *and* signals the other core;
-// the immediately-following __WFE() consumes (clears) the local flag so it
-// doesn't make a later WFE fall straight through. Copied in intent from
-// ST's own hw_ipcc.c HW_IPCC_Enable().
+// Send-event / wait-for-event pair of the CPU2 boot step: __SEV() sets this
+// CPU's event flag and signals the other core; the following __WFE() consumes
+// the local flag so a later WFE does not fall straight through.
 void smk_cpu_sev(void) {
     __SEV();
 }

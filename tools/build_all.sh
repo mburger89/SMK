@@ -31,8 +31,8 @@ ARM=/opt/homebrew/opt/arm-gcc-bin@14/bin; export PATH="$ARM:$PATH"
 ESPBIN=$(ls -d "$HOME"/.espressif/tools/riscv32-esp-elf/*/riscv32-esp-elf/bin 2>/dev/null | head -1)
 : "${PICO_SDK_PATH:=$HOME/pico-sdk}" "${TINYUSB_PATH:=$HOME/tinyusb}" "${CMSIS_CORE_PATH:=$HOME/CMSIS_6}"
 : "${CMSIS_F4_PATH:=$HOME/cmsis-device-f4}" "${CMSIS_WB_PATH:=$HOME/cmsis-device-wb}" "${BTSTACK_PATH:=$HOME/btstack}"
-: "${STM32CUBEWB_PATH:=$HOME/STM32CubeWB}" "${NRF5_SDK_PATH:=$HOME/nRF5_SDK}" "${NRFXLIB_PATH:=$HOME/sdk-nrfxlib}"
-export PICO_SDK_PATH TINYUSB_PATH CMSIS_CORE_PATH CMSIS_F4_PATH CMSIS_WB_PATH BTSTACK_PATH STM32CUBEWB_PATH NRF5_SDK_PATH NRFXLIB_PATH
+: "${NRF5_SDK_PATH:=$HOME/nRF5_SDK}" "${NRFXLIB_PATH:=$HOME/sdk-nrfxlib}"
+export PICO_SDK_PATH TINYUSB_PATH CMSIS_CORE_PATH CMSIS_F4_PATH CMSIS_WB_PATH BTSTACK_PATH NRF5_SDK_PATH NRFXLIB_PATH
 GCC=(-DCMAKE_C_COMPILER=$ARM/arm-none-eabi-gcc -DCMAKE_CXX_COMPILER=$ARM/arm-none-eabi-g++ -DCMAKE_ASM_COMPILER=$ARM/arm-none-eabi-gcc)
 
 elf_of() {
@@ -165,6 +165,21 @@ for i in "${!TARGETS[@]}"; do
     if [ "$got" = "$(journal_addr "$t")" ]; then echo "PASS store $t __smk_bond_journal_start = 0x$got"
     else echo "FAIL store $t __smk_bond_journal_start is '${got:-missing}', expected $(journal_addr "$t")"; fail=1; fi
   fi
+done
+
+# stm32wb mailbox (ports/stm32wb/WbMailbox.swift): none of ST's SLA0044 mailbox layer may be linked, and
+# the reference table must sit at the SRAM2a base, where CPU2 looks for it (IPCCDBA default).
+for i in "${!TARGETS[@]}"; do
+  t=${TARGETS[$i]}
+  [ "$t" = stm32wb ] || continue
+  [ "${FLASH[$i]}" = FAIL ] && continue
+  syms=$("$(tool_of "$t" nm)" "$(elf_of "$t")")
+  st=$(awk '$NF ~ /^(TL_Init|TL_Enable|TL_MM_EvtDone|shci_init|shci_send|LST_insert_tail|HW_IPCC_Enable)$/ {printf "%s ", $NF}' <<<"$syms")
+  if [ -z "$st" ]; then echo "PASS mailbox $t no ST mailbox symbols"
+  else echo "FAIL mailbox $t ST mailbox symbols linked: $st"; fail=1; fi
+  got=$(awk '$NF ~ /^\$e9smk_swift10wbRefTable.*vp$/ {print $1}' <<<"$syms")
+  if [ "$got" = 20030000 ]; then echo "PASS mailbox $t wbRefTable = 0x$got"
+  else echo "FAIL mailbox $t wbRefTable is at '${got:-missing}', expected 20030000 (SRAM2a base)"; fail=1; fi
 done
 
 # feather_nrf52840 has no BLE and never starts MPSL: no mpsl_timeslot_* code and no BTstack bond TLV may
