@@ -54,3 +54,10 @@ void smk_cpu_wfe(void) {
 void smk_isb(void) {
     __ISB();
 }
+
+// Data memory barrier for the CPU1/CPU2 mailbox (WbMailbox.swift): orders
+// shared-buffer accesses against the IPCC channel flags. The memory clobber
+// also stops the compiler reordering across it.
+void smk_dmb(void) {
+    __asm volatile("dmb" ::: "memory");
+}
