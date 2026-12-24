@@ -516,12 +516,17 @@ enum WbMailbox {
         wbIrqRestore(again)
     }
 
+    /// nil until CPU2 has released the channel, then non-nil once per post.
+    /// An answer that does not parse is a failure (status 0xFF), not "not yet":
+    /// CPU2 has answered, so no late answer can follow and the client must not
+    /// latch.
     fileprivate static func takeSystemResponse() -> (opcode: UInt16, status: UInt8)? {
         guard systemResponseReady.read().value != 0 else { return nil }
         systemResponseReady.write { $0.value = 0 }
         wbDmb()
         return wbParseCommandComplete(UnsafeRawBufferPointer(
             wbBuffer(wbAddress(&wbSystemCommand), WbLayout.systemCommandBufferSize)))
+            ?? (opcode: 0, status: 0xFF)
     }
 }
 
