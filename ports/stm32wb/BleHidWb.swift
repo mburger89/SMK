@@ -62,7 +62,9 @@ private let hciEventTransportPacketSent: UInt8 = 0x6E
 
 nonisolated(unsafe) private var wbPacketHandler: (@convention(c) (UInt8, UnsafeMutablePointer<UInt8>?, UInt16) -> Void)? = nil
 nonisolated(unsafe) private var wbBoot = WbBootSequencer()
-/// An ACL packet is with CPU2 and BTstack has not been told it was sent.
+/// A command or ACL packet is with CPU2 and BTstack has not been told it was
+/// sent.
+nonisolated(unsafe) private var wbCommandSentPending = false
 nonisolated(unsafe) private var wbAclSentPending = false
 
 /// True once CPU2 has reported Ready (FlashBackend.swift).
@@ -98,9 +100,12 @@ private func wbEmitTransportReady() {
 
 // Called by BTstack on power-on, so CPU2 stays in reset until then. The order
 // inside is the sheet's (section 10, O11 and O12).
+//
+// Boots once. BTstack calls this again when it power-cycles after a hardware
+// error; CPU2 is still running then, owns the shared tables and pool, and sends
+// no second Ready, so nothing here may be touched.
 private func wbTransportInit(_ transportConfig: UnsafeRawPointer?) {
-    wbAclSentPending = false
-    wbBoot = WbBootSequencer()
+    guard wbBoot.state == .reset else { return }
     WbMailbox.resetChannels()
     WbMailbox.initTables()
     wbBoot.started()
@@ -118,8 +123,11 @@ private func wbTransportRegisterPacketHandler(_ handler: (@convention(c) (UInt8,
 // power-on, and HCI_EVENT_TRANSPORT_READY is what makes it ask again.
 private func wbTransportCanSendPacketNow(_ packetType: UInt8) -> Int32 {
     if wbBoot.state != .ready { return 0 }
-    if packetType == hciAclDataPacket { return WbMailbox.aclCanSend ? 1 : 0 }
-    return 1
+    switch packetType {
+    case hciCommandDataPacket: return WbMailbox.bleCommandChannelFree() ? 1 : 0
+    case hciAclDataPacket: return WbMailbox.aclCanSend ? 1 : 0
+    default: return 1
+    }
 }
 
 private func wbTransportSendPacket(_ packetType: UInt8, _ packet: UnsafeMutablePointer<UInt8>?, _ size: Int32) -> Int32 {
@@ -127,12 +135,17 @@ private func wbTransportSendPacket(_ packetType: UInt8, _ packet: UnsafeMutableP
     let source = UnsafeRawBufferPointer(start: packet, count: Int(size))
     switch packetType {
     case hciCommandDataPacket:
+        // Not every command waits for HCI flow control credit
+        // (Host_Number_Of_Completed_Packets does not), so the buffer is only
+        // written once CPU2 has taken the previous one.
+        guard WbMailbox.bleCommandChannelFree() else { return -1 }
         let buffer = WbMailbox.bleCommandBuffer
         guard source.count <= buffer.count else { break }
         buffer.copyMemory(from: source)
         WbMailbox.sendBleCommand()
-        // Copied, so BTstack's buffer is free at once.
-        wbEmitPacketSent()
+        // smk_ble_poll() reports it sent once CPU2 has taken it: BTstack then
+        // cannot build the next command before the channel is free.
+        wbCommandSentPending = true
         return 0
     case hciAclDataPacket:
         guard WbMailbox.aclCanSend else { return -1 }
@@ -199,6 +212,11 @@ private func wbTransportStep() {
         // Rejected or unanswered: BTstack never hears "ready", so BLE stays
         // off while USB and the scan loop keep running.
         if wbBoot.state == .ready { wbEmitTransportReady() }
+    }
+
+    if wbCommandSentPending && WbMailbox.bleCommandChannelFree() {
+        wbCommandSentPending = false // first: the handler may send the next one
+        wbEmitPacketSent()
     }
 
     if wbAclSentPending && WbMailbox.aclCanSend {

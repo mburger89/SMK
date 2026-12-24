@@ -427,8 +427,17 @@ enum WbMailbox {
         return wbBuffer(wbAddress(&wbBleCommand) + UInt(offset), WbLayout.commandBufferSize - offset)
     }
 
-    /// Sends the command in bleCommandBuffer. HCI flow control paces commands,
-    /// so there is no wait for the channel (sheet section 10, O12).
+    /// True once CPU2 has taken the last command (CH1F = 0). Only then may
+    /// bleCommandBuffer be written. Deviates from sheet section 10, O12 ("no
+    /// wait"): HCI flow control does not cover every command.
+    static func bleCommandChannelFree() -> Bool {
+        if isBusy(chBle) { return false }
+        wbDmb()
+        return true
+    }
+
+    /// Sends the command in bleCommandBuffer. Call only while
+    /// bleCommandChannelFree().
     static func sendBleCommand() {
         wbBuffer(wbAddress(&wbBleCommand), WbLayout.commandBufferSize)[WbLayout.packetTypeOffset] =
             WbPacketType.bleCommand
