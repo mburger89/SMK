@@ -171,30 +171,46 @@ nonisolated(unsafe) private var wbTransport = HciTransportVtable(
 
 // --- Poll --------------------------------------------------------------------
 
+// BTstack gets a copy, never the mailbox buffer: a command response lies in
+// the command buffer, and a handler running before the others (SM) can send the
+// next command over it. The bytes in front are BTstack's
+// HCI_INCOMING_PRE_BUFFER_SIZE (6 without Classic).
+private let wbPreBufferSize = 6
+nonisolated(unsafe) private var wbRxCopy = InlineArray<264, UInt8>(repeating: 0) // 6 + 258
+
 /// Hands one queued BLE event or ACL packet to BTstack. The length sent on is
-/// the packet's own, checked against the buffer it sits in (sheet section 10,
-/// Buffers).
+/// the packet's own, checked against the 258-byte serial view (events) and the
+/// ACL data limit (sheet section 10, Buffers); the size of the buffer CPU2 put
+/// the packet in is not known here.
 private func wbDeliver(_ serial: UnsafeRawBufferPointer) {
-    // BTstack's pointer starts after the type byte.
-    let body = UnsafeMutableRawPointer(mutating: serial.baseAddress! + 1).assumingMemoryBound(to: UInt8.self)
+    var type: UInt8 = 0
+    var length = 0 // bytes after the type byte; 0 = not deliverable
     switch serial[0] {
     case WbPacketType.bleEvent:
         // Event code, payload length, payload.
         if wbEventFits(serial) {
-            wbPacketHandler?(hciEventPacket, body, UInt16(serial[2]) + 2)
-            return
+            type = hciEventPacket
+            length = Int(serial[2]) + 2
         }
     case WbPacketType.aclData:
         // Handle (2), data length (2), data.
-        let length = Int(serial[3]) | Int(serial[4]) << 8
-        if length <= WbLayout.maxAclDataLength {
-            wbPacketHandler?(hciAclDataPacket, body, UInt16(length + 4))
-            return
+        let dataLength = Int(serial[3]) | Int(serial[4]) << 8
+        if dataLength <= WbLayout.maxAclDataLength {
+            type = hciAclDataPacket
+            length = dataLength + 4
         }
     default:
         break
     }
-    wbEmitHardwareError()
+    guard length > 0 else {
+        wbEmitHardwareError()
+        return
+    }
+    withUnsafeMutableBytes(of: &wbRxCopy) { copy in
+        let body = UnsafeMutableRawBufferPointer(rebasing: copy[wbPreBufferSize ..< wbPreBufferSize + length])
+        body.copyMemory(from: UnsafeRawBufferPointer(rebasing: serial[1 ..< 1 + length]))
+        wbPacketHandler?(type, body.baseAddress!.assumingMemoryBound(to: UInt8.self), UInt16(length))
+    }
 }
 
 private func wbTransportStep() {
@@ -222,7 +238,6 @@ private func wbTransportStep() {
 
     while let packet = WbMailbox.takeBleEvent() {
         let serial = WbMailbox.serialBytes(of: packet)
-        // Asked before delivery: BTstack may write into the packet.
         let keep = wbIsBleCommandResponse(serial)
         wbDeliver(serial)
         // Command responses are not given back (sheet section 10, O5).

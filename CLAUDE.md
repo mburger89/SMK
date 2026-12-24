@@ -512,6 +512,9 @@ Mailbox behaviour worth knowing (all hardware-unverified):
 - BLE command-complete/status events are not returned to CPU2's memory manager (facts sheet O5).
 - HCI commands wait for IPCC channel 1 to be free before the next one is sent (a deliberate deviation from the facts sheet's O12).
 - The transport initialises the mailbox and boots CPU2 once; a BTstack re-init after an HCI hardware error leaves it alone, and BLE does not recover from a hardware error (as before).
+- Hardware semaphore 5 is taken before CPU2 is released and held for good, so CPU2 leaves HSI48 on for USB (AN5289 §4.3/§5.2).
+- HCI events and ACL packets are copied out of the mailbox before BTstack sees them.
+- A system command response is accepted at offset 0 or 8 of the command buffer, with a matching opcode.
 
 
 Other known gaps on this port, briefly (build-only pass):

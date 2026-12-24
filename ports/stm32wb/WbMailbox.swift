@@ -66,6 +66,9 @@ private let chSystem: UInt32 = 2 // system command/response out, system event in
 private let chRelease: UInt32 = 4 // buffer release out (traces in: left masked)
 private let chAcl: UInt32 = 6 // ACL data out
 
+/// Hardware semaphore guarding CLK48/HSI48 (AN5289 sections 4.3 and 5.2).
+private let hsemSemClk48: UInt32 = 5
+
 /// CHnOM / CHnC / CHnF of channel `n`.
 @inline(__always) private func rxBit(_ n: UInt32) -> UInt32 { 1 << (n - 1) }
 /// CHnFM / CHnS of channel `n`.
@@ -244,6 +247,9 @@ nonisolated(unsafe) private var wbAclData: InlineArray<66, UInt32> = [
 nonisolated(unsafe) private var wbLocalQueues: InlineArray<6, UInt32> = [0, 0, 0, 0, 0, 0]
 nonisolated(unsafe) private var wbFlags: InlineArray<2, UInt32> = [0, 0]
 
+/// Opcode of the last system command posted (main context only).
+nonisolated(unsafe) private var wbPostedOpcode: UInt16 = 0
+
 @inline(__always) private func wbAddress<T>(_ storage: inout T) -> UInt {
     withUnsafeMutablePointer(to: &storage) { UInt(bitPattern: $0) }
 }
@@ -403,6 +409,14 @@ enum WbMailbox {
         shared.store(UInt32(WbLayout.eventPoolSize), manager &+ UInt(WbLayout.memoryManagerTableEventPoolSizeOffset))
         wbPointer(manager, WbLayout.memoryManagerTableFreeQueueOffset, wbAddress(&wbFreeQueue))
 
+        // USB runs from HSI48, which CPU2 switches off when it starts the
+        // BLE stack unless CPU1 holds semaphore 5 (AN5289 sections 4.3 and
+        // 5.2). Taken before CPU2 is released and never released. One attempt:
+        // if CPU2 already runs and holds it, carry on.
+        rcc.ahb3enr.modify { $0.hsemen = true }
+        _ = rcc.ahb3enr.read()
+        _ = smk_stm32wb_hsem_lock(hsemSemClk48, 0)
+
         // The boot step (section 10, O11): the tables must be in memory first.
         wbDmb()
         rcc.c2ahb3enr.modify { $0.ipccen = true }
@@ -515,11 +529,18 @@ enum WbMailbox {
         mask(txBit(chSystem))
         systemResponseReady.write { $0.value = 0 }
         smk_irq_restore(primask)
-        // Refused: nothing is sent, so the client times out.
-        guard payload.count <= WbLayout.maxParameterLength else { return }
+        wbPostedOpcode = opcode
 
         let buffer = wbBuffer(wbAddress(&wbSystemCommand), WbLayout.systemCommandBufferSize)
-        // The response lands at offset 0: clear the last one (section 10, O3).
+        // Refused: nothing is sent, and the response is a failure at once (a
+        // time-out would latch CPU2 as unresponsive). The last response, at
+        // either offset, is erased.
+        guard payload.count <= WbLayout.maxParameterLength else {
+            for i in 0 ..< 2 * WbLayout.packetHeaderSize { buffer[i] = 0 }
+            systemResponseReady.write { $0.value = 1 }
+            return
+        }
+        // Clear the last response at offset 0; the command overwrites offset 8.
         for i in 0..<WbLayout.packetHeaderSize { buffer[i] = 0 }
         buffer[WbLayout.packetTypeOffset] = WbPacketType.systemCommand
         buffer[WbLayout.commandPacketOpcodeOffset] = UInt8(truncatingIfNeeded: opcode)
@@ -534,6 +555,8 @@ enum WbMailbox {
     }
 
     /// nil until CPU2 has released the channel, then non-nil once per post.
+    /// The response is looked for at offset 0, then at offset 8 (AN5289 does
+    /// not give the offset), and must carry the posted opcode.
     /// An answer that does not parse is a failure (status 0xFF), not "not yet":
     /// CPU2 has answered, so no late answer can follow and the client must not
     /// latch.
@@ -541,9 +564,15 @@ enum WbMailbox {
         guard systemResponseReady.read().value != 0 else { return nil }
         systemResponseReady.write { $0.value = 0 }
         wbDmb()
-        return wbParseCommandComplete(UnsafeRawBufferPointer(
-            wbBuffer(wbAddress(&wbSystemCommand), WbLayout.systemCommandBufferSize)))
-            ?? (opcode: 0, status: 0xFF)
+        let buffer = UnsafeRawBufferPointer(
+            wbBuffer(wbAddress(&wbSystemCommand), WbLayout.systemCommandBufferSize))
+        for offset in stride(from: 0, through: WbLayout.packetHeaderSize, by: WbLayout.packetHeaderSize) {
+            if let response = wbParseCommandComplete(UnsafeRawBufferPointer(rebasing: buffer[offset...])),
+               response.opcode == wbPostedOpcode {
+                return response
+            }
+        }
+        return (opcode: wbPostedOpcode, status: 0xFF)
     }
 }
 

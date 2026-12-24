@@ -91,8 +91,8 @@ Full procedures: CLAUDE.md and the storage design spec.
 - **NUCLEO-WB55RG mailbox** (HCI Layer extended firmware on CPU2): BLE comes up, pairs, types, reconnects
   after reset; keymap COMMIT while disconnected; flash runs still take SEM7; CPU2 clears CH1F after reading
   each BLE command (else BLE stalls after the first command); not releasing command-complete/status events
-  does not exhaust the event pool over a long session; the system response lands at offset 0 of the system
-  command buffer.
+  does not exhaust the event pool over a long session; note which offset the system response uses (0 or 8); USB
+  keeps enumerating after BLE_Init (Sem5).
 - **nrf52840dk:** storage H1-H4 (1 ms partial erase and 2 ms slot spacing on silicon; COMMIT response
   time under 1 s; bonds survive reset; ~60 pair/remove cycles for a bank migration). Replace the
   placeholder pin map in `boards/nrf52840dk.json` first.
