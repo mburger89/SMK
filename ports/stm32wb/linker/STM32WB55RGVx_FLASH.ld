@@ -9,7 +9,8 @@
  * coprocessor firmware occupies the top portion of flash, at an offset
  * controlled by the SFSA/SBRSA option bytes which this build-only pass
  * does not program; 448K is a conservative placeholder for CPU1's flash
- * region — confirm against the real SFSA value once hardware is available), SRAM1 base 0x20000000 (192K for CPU1's
+ * region — confirm against the real SFSA value once hardware is
+ * available), SRAM1 base 0x20000000 (192K for CPU1's
  * stack/heap/.data/.bss), and a separate MAILBOX_RAM region at SRAM2A
  * (0x20030000, 32K) reserved for the IPCC mailbox tables — CPU2 can only
  * see SRAM2A/SRAM2B, so these buffers cannot live in ordinary .bss.

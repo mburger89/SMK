@@ -180,6 +180,11 @@ for i in "${!TARGETS[@]}"; do
   got=$(awk '$NF ~ /^\$e9smk_swift10wbRefTable.*vp$/ {print $1}' <<<"$syms")
   if [ "$got" = 20030000 ]; then echo "PASS mailbox $t wbRefTable = 0x$got"
   else echo "FAIL mailbox $t wbRefTable is at '${got:-missing}', expected 20030000 (SRAM2a base)"; fail=1; fi
+  for h in IPCC_C1_RX_IRQHandler IPCC_C1_TX_IRQHandler; do
+    ty=$(awk -v h="$h" '$NF==h {print $2}' <<<"$syms")
+    if [ "$ty" = T ]; then echo "PASS mailbox $t $h is a strong definition"
+    else echo "FAIL mailbox $t $h nm type '${ty:-missing}', expected T (weak startup default linked?)"; fail=1; fi
+  done
 done
 
 # feather_nrf52840 has no BLE and never starts MPSL: no mpsl_timeslot_* code and no BTstack bond TLV may

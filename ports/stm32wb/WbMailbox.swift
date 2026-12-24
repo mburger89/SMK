@@ -432,7 +432,7 @@ enum WbMailbox {
     /// without the packet type byte (258 bytes).
     static var bleCommandBuffer: UnsafeMutableRawBufferPointer {
         let offset = WbLayout.commandPacketOpcodeOffset
-        return wbBuffer(wbAddress(&wbBleCommand) + UInt(offset), WbLayout.commandBufferSize - offset)
+        return wbBuffer(wbAddress(&wbBleCommand) &+ UInt(offset), WbLayout.commandBufferSize - offset)
     }
 
     /// True once CPU2 has taken the last command (CH1F = 0). Only then may
@@ -456,7 +456,7 @@ enum WbMailbox {
     /// without the packet type byte (255 bytes). Write only while aclCanSend.
     static var aclBuffer: UnsafeMutableRawBufferPointer {
         let offset = WbLayout.aclPacketHandleOffset
-        return wbBuffer(wbAddress(&wbAclData) + UInt(offset), WbLayout.aclBufferSize - offset)
+        return wbBuffer(wbAddress(&wbAclData) &+ UInt(offset), WbLayout.aclBufferSize - offset)
     }
 
     /// Sends the packet in aclBuffer. The acknowledge is TX free on channel 6

@@ -136,7 +136,7 @@ private let rccHsecrHseTuneFieldMask: UInt32 = 0x3F
 // stm32wb55xx.h's OTP_AREA_BASE/OTP_AREA_END_ADDR) is plain memory-mapped
 // flash, readable without any driver. ST's OTP manager (Middlewares/ST/
 // STM32_WPAN/utilities/otp.c — not vendored into this project, since it's
-// SLA0044-licensed like the IPCC transport files; see CLAUDE.md's STM32WB
+// SLA0044-licensed, which GPL-3.0 does not allow; see CLAUDE.md's STM32WB
 // license note) packs 8-byte records back-to-front from the top of the
 // area: 6 bytes of payload, then a 1-byte "hse_tuning" field, then a
 // 1-byte id at the very end of each record. Record id 0 (OTP_ID0, ST's
@@ -402,8 +402,8 @@ func smk_clock_init() {
 // The radio's low-speed/wakeup clock, needed only by the BLE path — called
 // from BleHidWb.swift's init_ble_hid before anything can release
 // CPU2, not from smk_clock_init() (nothing before BLE needs the backup
-// domain). Ported from that file's former C implementation; mirrors ST's own
-// SystemClock_Config for this board (BLE_HeartRate/Core/Src/main.c:
+// domain). Ported from the C code formerly in platform/ble_hid_wb.c;
+// mirrors ST's own SystemClock_Config for this board (BLE_HeartRate/Core/Src/main.c:
 // __HAL_RCC_LSEDRIVE_CONFIG(RCC_LSEDRIVE_LOW), RCC_OSCILLATORTYPE_LSE,
 // RFWakeUpClockSelection = RCC_RFWKPCLKSOURCE_LSE).
 //
