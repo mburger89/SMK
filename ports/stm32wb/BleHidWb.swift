@@ -1,0 +1,270 @@
+// BLE HID transport bring-up for the STM32WB: BTstack is the HCI host, CPU2
+// (ST's HCI Layer wireless firmware) the controller, reached through
+// WbMailbox.swift / WbShci.swift. The HID-over-GATT half is the shared
+// ports/common/BleHidGatt.swift. Written from
+// docs/superpowers/notes/stm32wb-mailbox-facts.md ("sheet" below), not derived
+// from ST code; the shape follows ports/nrf52840/BleHidSdc.swift.
+//
+// Everything here runs in main context: smk_ble_poll() takes what the IPCC
+// interrupts queued and hands it to BTstack, outside any BTstack callback, so
+// no btstack_data_source_t is needed.
+//
+// *** Build-only, never run on hardware. ***
+
+// --- BTstack core ------------------------------------------------------------
+
+@_extern(c, "btstack_memory_init")
+func btstack_memory_init()
+
+@_extern(c, "btstack_run_loop_embedded_get_instance")
+func btstack_run_loop_embedded_get_instance() -> UnsafeMutableRawPointer?
+
+@_extern(c, "btstack_run_loop_init")
+func btstack_run_loop_init(_ runLoop: UnsafeMutableRawPointer?)
+
+@_extern(c, "btstack_run_loop_embedded_execute_once")
+func btstack_run_loop_embedded_execute_once()
+
+@_extern(c, "hci_init")
+func hci_init(_ transport: UnsafeRawPointer?, _ transportConfig: UnsafeRawPointer?)
+
+// cortex_m_intrinsics.c
+@_extern(c, "smk_irq_disable_save") private func wbHalIrqDisableSave() -> UInt32
+@_extern(c, "smk_irq_restore") private func wbHalIrqRestore(_ primask: UInt32)
+
+// hci_transport_t (btstack/src/hci_transport.h): name pointer + 9 function
+// pointers in declaration order, the same mirror as BleHidSdc.swift's.
+struct HciTransportVtable {
+    var name: UnsafePointer<CChar>?
+    var initFn: (@convention(c) (UnsafeRawPointer?) -> Void)?
+    var open: (@convention(c) () -> Int32)?
+    var close: (@convention(c) () -> Int32)?
+    var registerPacketHandler: (@convention(c) ((@convention(c) (UInt8, UnsafeMutablePointer<UInt8>?, UInt16) -> Void)?) -> Void)?
+    // Non-nil: BTstack treats this transport as asynchronous and keeps its
+    // packet buffer until HCI_EVENT_TRANSPORT_PACKET_SENT.
+    var canSendPacketNow: (@convention(c) (UInt8) -> Int32)?
+    var sendPacket: (@convention(c) (UInt8, UnsafeMutablePointer<UInt8>?, Int32) -> Int32)?
+    var setBaudrate: UnsafeRawPointer? = nil
+    var resetLink: UnsafeRawPointer? = nil
+    var setScoConfig: UnsafeRawPointer? = nil
+}
+
+// --- State (main context only) ----------------------------------------------
+
+// HCI packet types (Bluetooth Core Spec Vol 4 Part A) and the BTstack events a
+// transport emits (btstack_defines.h).
+private let hciCommandDataPacket: UInt8 = 0x01
+private let hciAclDataPacket: UInt8 = 0x02
+private let hciEventPacket: UInt8 = 0x04
+private let hciEventHardwareError: UInt8 = 0x10
+private let hciEventTransportReady: UInt8 = 0x6D
+private let hciEventTransportPacketSent: UInt8 = 0x6E
+
+nonisolated(unsafe) private var wbPacketHandler: (@convention(c) (UInt8, UnsafeMutablePointer<UInt8>?, UInt16) -> Void)? = nil
+nonisolated(unsafe) private var wbBoot = WbBootSequencer()
+/// An ACL packet is with CPU2 and BTstack has not been told it was sent.
+nonisolated(unsafe) private var wbAclSentPending = false
+
+/// True once CPU2 has reported Ready (FlashBackend.swift).
+func smk_wb_cpu2_ready() -> Int32 {
+    wbBoot.cpu2Ready ? 1 : 0
+}
+
+// --- Events made here --------------------------------------------------------
+
+private func wbEmit<let count: Int>(_ event: InlineArray<count, UInt8>) {
+    var event = event
+    withUnsafeMutableBytes(of: &event) { bytes in
+        wbPacketHandler?(hciEventPacket, bytes.baseAddress!.assumingMemoryBound(to: UInt8.self), UInt16(bytes.count))
+    }
+}
+
+private func wbEmitHardwareError() {
+    let event: InlineArray<3, UInt8> = [hciEventHardwareError, 1, 0x01]
+    wbEmit(event)
+}
+
+private func wbEmitPacketSent() {
+    let event: InlineArray<2, UInt8> = [hciEventTransportPacketSent, 0]
+    wbEmit(event)
+}
+
+private func wbEmitTransportReady() {
+    let event: InlineArray<2, UInt8> = [hciEventTransportReady, 0]
+    wbEmit(event)
+}
+
+// --- hci_transport_t ---------------------------------------------------------
+
+// Called by BTstack on power-on, so CPU2 stays in reset until then. The order
+// inside is the sheet's (section 10, O11 and O12).
+private func wbTransportInit(_ transportConfig: UnsafeRawPointer?) {
+    wbAclSentPending = false
+    wbBoot = WbBootSequencer()
+    WbMailbox.resetChannels()
+    WbMailbox.initTables()
+    wbBoot.started()
+    WbMailbox.startCpu2()
+}
+
+private func wbTransportOpen() -> Int32 { 0 }
+private func wbTransportClose() -> Int32 { 0 }
+
+private func wbTransportRegisterPacketHandler(_ handler: (@convention(c) (UInt8, UnsafeMutablePointer<UInt8>?, UInt16) -> Void)?) {
+    wbPacketHandler = handler
+}
+
+// Nothing may be sent before BLE_Init has succeeded: BTstack asks right after
+// power-on, and HCI_EVENT_TRANSPORT_READY is what makes it ask again.
+private func wbTransportCanSendPacketNow(_ packetType: UInt8) -> Int32 {
+    if wbBoot.state != .ready { return 0 }
+    if packetType == hciAclDataPacket { return WbMailbox.aclCanSend ? 1 : 0 }
+    return 1
+}
+
+private func wbTransportSendPacket(_ packetType: UInt8, _ packet: UnsafeMutablePointer<UInt8>?, _ size: Int32) -> Int32 {
+    guard let packet, size >= 0 else { return -1 }
+    let source = UnsafeRawBufferPointer(start: packet, count: Int(size))
+    switch packetType {
+    case hciCommandDataPacket:
+        let buffer = WbMailbox.bleCommandBuffer
+        guard source.count <= buffer.count else { break }
+        buffer.copyMemory(from: source)
+        WbMailbox.sendBleCommand()
+        // Copied, so BTstack's buffer is free at once.
+        wbEmitPacketSent()
+        return 0
+    case hciAclDataPacket:
+        guard WbMailbox.aclCanSend else { return -1 }
+        let buffer = WbMailbox.aclBuffer
+        guard source.count <= buffer.count else { break }
+        buffer.copyMemory(from: source)
+        WbMailbox.sendAcl()
+        // smk_ble_poll() reports it sent once CPU2 has acknowledged.
+        wbAclSentPending = true
+        return 0
+    default:
+        break
+    }
+    wbEmitHardwareError()
+    return -1
+}
+
+nonisolated(unsafe) private var wbTransport = HciTransportVtable(
+    name: nil, // permanent copy installed by init_ble_hid (see below)
+    initFn: wbTransportInit,
+    open: wbTransportOpen,
+    close: wbTransportClose,
+    registerPacketHandler: wbTransportRegisterPacketHandler,
+    canSendPacketNow: wbTransportCanSendPacketNow,
+    sendPacket: wbTransportSendPacket
+)
+
+// --- Poll --------------------------------------------------------------------
+
+/// Hands one queued BLE event or ACL packet to BTstack. The length sent on is
+/// the packet's own, checked against the buffer it sits in (sheet section 10,
+/// Buffers).
+private func wbDeliver(_ serial: UnsafeRawBufferPointer) {
+    // BTstack's pointer starts after the type byte.
+    let body = UnsafeMutableRawPointer(mutating: serial.baseAddress! + 1).assumingMemoryBound(to: UInt8.self)
+    switch serial[0] {
+    case WbPacketType.bleEvent:
+        // Event code, payload length, payload.
+        if wbEventFits(serial) {
+            wbPacketHandler?(hciEventPacket, body, UInt16(serial[2]) + 2)
+            return
+        }
+    case WbPacketType.aclData:
+        // Handle (2), data length (2), data.
+        let length = Int(serial[3]) | Int(serial[4]) << 8
+        if length <= WbLayout.maxAclDataLength {
+            wbPacketHandler?(hciAclDataPacket, body, UInt16(length + 4))
+            return
+        }
+    default:
+        break
+    }
+    wbEmitHardwareError()
+}
+
+private func wbTransportStep() {
+    while let packet = WbMailbox.takeSystemEvent() {
+        if wbIsReadyEvent(WbMailbox.serialBytes(of: packet)) { wbBoot.readyEventSeen() }
+        WbMailbox.releaseEvent(packet)
+    }
+
+    if wbBoot.state == .bleInitPending {
+        wbBoot.bleInitFinished(status: WbShci.bleInit())
+        // Rejected or unanswered: BTstack never hears "ready", so BLE stays
+        // off while USB and the scan loop keep running.
+        if wbBoot.state == .ready { wbEmitTransportReady() }
+    }
+
+    if wbAclSentPending && WbMailbox.aclCanSend {
+        wbAclSentPending = false // first: the handler may send the next one
+        wbEmitPacketSent()
+    }
+
+    while let packet = WbMailbox.takeBleEvent() {
+        let serial = WbMailbox.serialBytes(of: packet)
+        // Asked before delivery: BTstack may write into the packet.
+        let keep = wbIsBleCommandResponse(serial)
+        wbDeliver(serial)
+        // Command responses are not given back (sheet section 10, O5).
+        if !keep { WbMailbox.releaseEvent(packet) }
+    }
+}
+
+/// Called once per scan from platform_glue.c's smk_platform_poll.
+@c
+func smk_ble_poll() {
+    // The mailbox queues are not set up before the transport's init.
+    if wbBoot.state != .reset { wbTransportStep() }
+    btstack_run_loop_embedded_execute_once()
+}
+
+// --- BTstack HAL (hal_time_ms.h / hal_cpu.h) ---------------------------------
+
+@c
+func hal_time_ms() -> UInt32 { smk_now_ms() }
+
+@c
+func hal_cpu_disable_irqs() { _ = wbHalIrqDisableSave() }
+
+@c
+func hal_cpu_enable_irqs() { wbHalIrqRestore(0) }
+
+/// Does not sleep: the scan loop busy-polls (see the SysTick clock note in
+/// CLAUDE.md).
+@c
+func hal_cpu_enable_irqs_and_sleep() { wbHalIrqRestore(0) }
+
+// --- Bring-up ----------------------------------------------------------------
+
+@c(init_ble_hid)
+func initBleHidWb() {
+    // CPU2's radio clocks, before anything can release CPU2.
+    smk_enable_lse_and_rf_wakeup_clock()
+
+    // BTstack's memory pools are empty until this runs.
+    btstack_memory_init()
+
+    // Must precede hci_init(), which registers timers with the run loop.
+    btstack_run_loop_init(btstack_run_loop_embedded_get_instance())
+
+    // Before sm_init, so le_device_db finds the TLV. CPU2 is still in reset.
+    smk_bond_storage_init()
+
+    // "stm32wb-ipcc" + NUL. BTstack keeps the pointer: a permanent copy.
+    let name: InlineArray<13, UInt8> = [0x73, 0x74, 0x6D, 0x33, 0x32, 0x77, 0x62, 0x2D, 0x69, 0x70, 0x63, 0x63, 0x00]
+    let nameStorage = UnsafeMutableBufferPointer<UInt8>.allocate(capacity: name.count)
+    for i in name.indices { nameStorage[i] = name[i] }
+    wbTransport.name = UnsafeRawPointer(nameStorage.baseAddress!).assumingMemoryBound(to: CChar.self)
+
+    withUnsafePointer(to: &wbTransport) { hci_init(UnsafeRawPointer($0), nil) }
+
+    // GATT/SM/advertising setup + hci_power_control(HCI_POWER_ON), which runs
+    // wbTransportInit above.
+    smk_ble_hid_gatt_setup()
+}

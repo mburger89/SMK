@@ -248,7 +248,7 @@ struct WbBleInitParams {
 // address + 8 for a queued event.
 
 /// True if the event's own length byte keeps the whole event inside `serial`.
-private func wbEventFits(_ serial: UnsafeRawBufferPointer) -> Bool {
+func wbEventFits(_ serial: UnsafeRawBufferPointer) -> Bool {
     serial.count >= 3 && 3 + Int(serial[2]) <= serial.count
 }
 
