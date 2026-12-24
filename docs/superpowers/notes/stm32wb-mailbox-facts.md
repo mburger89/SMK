@@ -355,3 +355,71 @@ bit 0: 1 = LL only, 0 = LL + host. bit 1: 1 = no Service Changed characteristic.
 | O12 | Recommended order of IPCC mask/enable vs C2BOOT, and clearing stale flags before boot | NX order is in section 6; AN5289 says only "TL_Enable starts CPU2". No source states a pre-boot channel clear; CPU1 can clear only CPU2→CPU1 flags via C1SCR (RM0434), or reset the block with IPCCRST |
 | O13 | Ready payload byte and command response type `0x11` on the wireless stack | Stated for FUS (AN5185); EM applies the same to the wireless stack; AN5289 gives only the sub-event code |
 | O14 | Older-firmware descriptions | NX and AN5185 do not say which CPU2 version they match. Treat sizes (buffers, BLE_Init) from them as possibly older than v1.24.0 |
+
+## 10. Reviewer answers (Task 2, 2026-12-24)
+
+Checked by the orchestrating session against the interface (struct sizes and offsets built for
+Cortex-M4, constant values) and this project's own choices. Facts only. Everything in sections 1-8 not
+contradicted here was confirmed.
+
+### Confirmed sizes (bytes)
+
+Reference table 40, device info table 32 (reserve 32), BLE table 16, system table 8, memory manager
+table 28, traces table 4. Command packet 267 (header 8 + type 1 + opcode 2 + length 1 + 255).
+Command-complete payload: num (1), opcode (2), status at payload offset 3. Command-status payload:
+status (1), num (1), opcode (2).
+
+### Open items
+
+| # | Answer |
+|---|---|
+| O1 | BLE_Init parameter block is **55 bytes**, packed. Fields 1-22 as in section 8 (field 18 is "hardware version", write 0; field 22 `rx_model_config` is real, 1 byte at offset 36), then: 37 `max_adv_set_nbr` u8; 38 `max_adv_data_len` u16; 40 `tx_path_compens` i16; 42 `rx_path_compens` i16; 44 `ble_core_version` u8; 45 `options_extension` u8; 46 `max_add_eatt_bearers` u8; 47 `extra_data_buffer` u32 (address, unaligned); 51 `extra_data_buffer_size` u32. Length byte = 55 (0x37) |
+| O2 | LS source byte: bit 0 calibration (0 = none), bit 1 device kind (0 = other than STM32WB5M module), bit 2 clock (0 = LSE, 1 = HSE/1024). Viterbi byte: 1 = enabled |
+| O3 | The system response is written at **offset 0** of the system command buffer, with no list header: offset 0 type (do not check its value), 1 event code `0x0E`, 2 length, 3 num, 4-5 opcode, 6 status |
+| O4 | Length byte = parameter block size (55 for BLE_Init, 1 for the two flash commands) |
+| O5 | Do **not** release BLE events of type `0x04` with event code `0x0E` or `0x0F` (AN5289 §14.2.2; matches embassy). Release every other BLE event, every incoming ACL packet (type `0x02`) and every system event. Note: today's `ble_hid_wb.c` releases all of them; this is a deliberate change, listed as a hardware check |
+| O6 | FLASH_EraseActivity: one byte, 1 = ON, 0 = OFF. SetFlashActivityControl: one byte, 0 = PESD, 1 = SEM7. Status 0 = success |
+| O7 | Traces queue head initialised empty and pointed to by the traces table; traces pool pointer and size 0; ch4 RX left masked (today's behaviour) |
+| O8 | Point all 10 reference-table entries at tables this side owns; zero every unused table explicitly (the sections are NOLOAD). Unused table sizes to reserve: Thread 16, MAC 12, Zigbee 12, LLD tests 8, BLE LLD 8 |
+| O9 | 32 bytes |
+| O10 | ACL acknowledge = **TX free on ch6** (set CH6S, unmask ch6 TX-free; in the TX interrupt mask it and report the ack). Incoming ACL arrives on the BLE event queue as a type `0x02` packet; ch6 RX is not used |
+| O11 | CPU1 does all of these, in this order, as the last boot step: set `RCC_C2AHB3ENR.IPCCEN` (bit 20); set EXTI `RTSR2` bit 9 (line 41); set EXTI `C2EMR2` bit 9; `SEV`, then `WFE` (consumes CPU1's own event flag); set `PWR_CR4.C2BOOT` |
+| O12 | Before any table set-up: IPCC clock on (`RCC_AHB3ENR.IPCCEN`, read back), write `C1SCR = 0x3F` and `C2SCR = 0x3F`, `C1MR = 0x003F003F` and `C2MR = 0x003F003F`. Then tables; then `C1CR` RXOIE and TXFIE, NVIC 44 and 45 enabled; unmask ch2 RX (system events); memory manager table and free queue; the boot step (O11); then the BLE table, BLE event queue and command-status buffer, and unmask ch1 RX. System command: write, set CH2S, unmask ch2 TX-free; the TX interrupt masks it and marks the response ready. Memory-manager release: section 6, with the TX interrupt masking ch4 TX-free, flushing, and setting CH4S. BLE command: write, set CH1S; no ch1 TX-free wait (HCI flow control covers it). The RX interrupt serves ch2 before ch1, one channel per entry, and clears that channel's flag after draining its queue |
+| O13 | Ready: check only the sub-event code `0x9200` (today's behaviour); the payload byte is not checked, and the response type byte is not checked |
+| O14 | The sizes above are the v1.24.0 ones |
+
+### Buffers (this project's sizes, unchanged from today)
+
+| Buffer | Section | Size |
+|---|---|---|
+| BLE command buffer | MB_MEM1 | 267 |
+| command-status buffer | MB_MEM2 | 15 |
+| event pool | MB_MEM2 | 1340 (5 x 4 x 67: queue length 5, four 4-byte words each, 67 words per 266-byte frame rounded up) |
+| system command buffer | MB_MEM2 | 267 |
+| system spare event buffer | MB_MEM2 | 266 |
+| BLE spare event buffer | MB_MEM2 | 266 |
+| ACL buffer | MB_MEM2 | 264 |
+| queue heads (BLE event, system event, free, traces) | MB_MEM1 | 8 each |
+
+Every one 4-byte aligned; the reference table alone in `MAPPING_TABLE`.
+
+## 11. Numbers and golden bytes (this project's BLE_Init values)
+
+Values (from `ble_init_and_start()` today): buffer address 0, buffer size 0, GATT attributes 0, GATT
+services 0, attribute value array 0, links 1, data length extension 1, prepare write list 0x3A, mblock
+count 0x79, ATT MTU 156, peripheral SCA 500, central SCA 0, LS source 0, max connection event length
+0xFFFFFFFF, HSE startup 0x148, Viterbi 1, options 0x01 (LL only; every other bit 0), hardware version 0,
+max CoC initiators 32, min TX power -40, max TX power 6, RX model 0, max advertising sets 3, max
+advertising data length 1650, TX path compensation 0, RX path compensation 0, core version 13 (5.4),
+options extension 0, extra EATT bearers 4, extra data buffer 0, its size 0.
+
+Parameter block, 55 bytes (hex):
+
+```
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 01
+3a 79 9c 00 f4 01 00 00 ff ff ff ff 48 01 01 01
+00 20 d8 06 00 03 72 06 00 00 00 00 0d 00 04 00
+00 00 00 00 00 00 00
+```
+
+On the wire (system command buffer offset 8): `10 66 fc 37` then the 55 bytes.
