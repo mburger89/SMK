@@ -9,7 +9,7 @@
 // constant/layout verification notes moved too.
 //
 // Compiled for every RP2040/RP2350 board (plain Pico, Pico W, Pico 2,
-// Pico 2 W, smk_kbd_rp2040) — always included in ports/rp2040/CMakeLists.txt's
+// Pico 2 W, smk_kbd_rp2040, ortho60_rp2040) — always included in ports/rp2040/CMakeLists.txt's
 // Swift source list, exactly like the deleted ble_hid.c was always
 // included in the C source list for those boards. The real-vs-stub split
 // below (#if SMK_ENABLE_BLE) mirrors that file's own #ifdef SMK_ENABLE_BLE

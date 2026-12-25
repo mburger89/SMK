@@ -1,7 +1,6 @@
-// BLE HID glue for NUCLEO-WB55RG — same SMK BLE contract as
-// ports/nrf52840/platform/ble_hid_sdc.c and
-// ports/rp2040/platform/ble_hid_kbd_uart.c (init_ble_hid() /
-// send_keyboard_report()), but the controller here is CPU2: a Cortex-M0+
+// BLE HID glue for NUCLEO-WB55RG — same SMK BLE contract as the other
+// ports (init_ble_hid() here, send_keyboard_report() in
+// ports/common/BleHidGatt.swift), but the controller here is CPU2: a Cortex-M0+
 // on the same die running ST's own prebuilt wireless-coprocessor firmware,
 // reached over the IPCC mailbox rather than a UART or an in-image library.
 //

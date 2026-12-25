@@ -114,7 +114,7 @@ all of these targets; only the hardware platform layer differs.
   so it builds with `PICO_BOARD=pico_w` and uses the Pico W's radio path. Build-only.
 - **ortho60_rp2040** (`SMK_TARGET_BOARD=ortho60_rp2040`): RP2040 + RM2 on the same pins, 5×12
   ortholinear COL2ROW matrix (rows GPIO 0-4, columns GPIO 5-16), 60 SK6812 LEDs on GPIO17 with the
-  LED power rail switched by GPIO18. Build-only.
+  LED power rail switched by GPIO18 (on only while an LED is lit). Build-only.
 
 Both RM2 boards cap per-key LED brightness at 25 % and pick the connection automatically: USB while
 a host has mounted the board and isn't suspended, Bluetooth otherwise. `toggle_conn` pins the choice
@@ -261,9 +261,12 @@ To enable code completion and syntax highlighting in VS Code or Xcode:
 
 | Target | Bluetooth stack | Licences that matter | Can builds be sold? |
 |---|---|---|---|
-| esp32c6 | NimBLE + Espressif controller | Apache-2.0 (ESP-IDF, NimBLE, controller libs) | Yes |
-| smk_kbd_rp2040, ortho60_rp2040, pico_w, pico2_w | BTstack via pico-sdk | BTstack under Raspberry Pi's grant, CYW43 driver `LICENSE.RP` | Yes, only on hardware with an RM2 or a Pico W / Pico 2 W |
-| pico, pico2, stm32f4, samd21, feather_nrf52840 | none | pico-sdk BSD-3-Clause, TinyUSB MIT, vendor headers | Yes |
+| esp32c6 | NimBLE + Espressif controller | Apache-2.0 (ESP-IDF, NimBLE, controller libs) | Yes (licence only; BLE boot and advertising hardware-verified on smk_kbd) |
+| smk_kbd_rp2040, ortho60_rp2040, pico_w, pico2_w | BTstack via pico-sdk | BTstack under Raspberry Pi's grant, CYW43 driver `LICENSE.RP` | Yes, only on hardware with an RM2 or a Pico W / Pico 2 W (licence only; build-only, not hardware-verified) |
+| pico, pico2 | none | pico-sdk BSD-3-Clause, TinyUSB MIT | Yes (licence only; boot and USB enumeration hardware-verified, matrix scan not) |
+| stm32f4 | none | cmsis-device-f4 Apache-2.0, CMSIS_6 Apache-2.0, TinyUSB MIT | Yes (licence only; build-only, not hardware-verified) |
+| samd21 | none | Microchip SAMD21 device files (via TinyUSB) Apache-2.0, CMSIS_6 Apache-2.0, TinyUSB MIT | Yes (licence only; USB does not work yet) |
+| feather_nrf52840 | none | nRF5 SDK MDK and nrfx under Nordic's 5-clause licence (use only with a Nordic chip, among other terms), its startup file and CMSIS core headers Apache-2.0, TinyUSB MIT | Yes (licence only; USB enumeration hardware-verified, no matrix) |
 | stm32wb, nrf52840dk | BTstack (BlueKitchen) | BlueKitchen licence: no commercial use | No, while BTstack is used |
 
 - A sold Bluetooth product also needs Bluetooth SIG qualification and FCC/CE radio approval (a pre-certified module such as the RM2 or ESP32-C6-MINI-1 covers most of the radio part).

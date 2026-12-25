@@ -56,11 +56,11 @@ export PICO_SDK_PATH=~/pico-sdk   # skip if already set/exported
 
 (`./build_rp2040.sh` with no argument builds plain `pico`.)
 
-Produces `build_rp2040_<target>/smk_rp2040.uf2`. `pico2`/`pico2_w` need the
-Swift development-snapshot toolchain (see CLAUDE.md's RP2040 Prerequisites)
-— a build failure citing a missing stdlib for `armv8m.main-none-none-eabi`
-means the installed toolchain doesn't support RP2350 yet, not a bug in the
-build script.
+Produces `build_rp2040_<target>/smk_rp2040.uf2`. All targets, RP2350
+(`pico2`/`pico2_w`) included, need Swift 6.4.0-RELEASE or later (see
+CLAUDE.md's RP2040 Prerequisites) — a build failure citing a missing stdlib
+for `armv8m.main-none-none-eabi` means an older toolchain was picked up, not
+a bug in the build script.
 
 To flash: put the board in BOOTSEL mode, then:
 ```bash

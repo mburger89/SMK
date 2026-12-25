@@ -363,7 +363,8 @@ if [ -z "$BASELINE" ]; then
       t=${TARGETS[$i]}; f=${FLASH[$i]}; r=${RAM[$i]}; [ "$f" = FAIL ] && continue
       col=0; for j in "${!ALL[@]}"; do [ "${ALL[$j]}" = "$t" ] && col=$((j + 3)); done
       cell=$(echo "$base" | awk -F'|' -v c=$col '{gsub(/ /,"",$c); print $c}')
-      if [ -z "$cell" ] || [ "$cell" = - ]; then echo "SKIP size $t (no cell in $AGAINST)"; continue; fi
+      if [ -z "$cell" ]; then echo "SKIP size $t (no cell in $AGAINST)"; continue; fi
+      if [ "$cell" = - ]; then echo "FAIL size $t ('-' cell in $AGAINST)"; fail=1; continue; fi
       bf=${cell%/*}; br=${cell#*/}
       if [ $((f * 100)) -gt $((bf * 102)) ] || [ $((r * 100)) -gt $((br * 102)) ]; then
         echo "FAIL size $t flash $bf->$f ram $br->$r (>2%)"; fail=1

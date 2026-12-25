@@ -5,8 +5,8 @@
 // you've wired one up yourself; guarded by -DSMK_RGB_AVAILABLE in
 // main/CMakeLists.txt, instantiated at runtime only if `idf.py menuconfig`
 // -> SMK_HAS_RGB_BACKLIGHT is enabled, see Main.swift). Compiled in
-// unconditionally (hardware always present) for the smk_kbd_rp2040 board —
-// see ports/rp2040/CMakeLists.txt. nRF52840 doesn't include this file.
+// unconditionally (hardware always present) for the two RM2 boards
+// (smk_kbd_rp2040, ortho60_rp2040) — see ports/rp2040/CMakeLists.txt. nRF52840 doesn't include this file.
 //
 // If you wire one up: the chain is assumed wired serpentine/boustrophedon,
 // not raster — ledChainIndex below must mirror however you actually wired
@@ -18,7 +18,7 @@
 // The chain itself comes in as `any LEDChain` (Sources/SMKCore/LEDChain.swift),
 // built by the target's makeLEDChain(gpio:count:): RMTLEDChain in
 // LedStripDriverRMT.swift on ESP32-C6, PIOLEDChain in
-// ports/rp2040/LedStripDriverPIO.swift on smk_kbd_rp2040. Both wrap that
+// ports/rp2040/LedStripDriverPIO.swift on smk_kbd_rp2040 and ortho60_rp2040. Both wrap that
 // file's same-module led_strip_* functions.
 
 struct RGBLighting {
