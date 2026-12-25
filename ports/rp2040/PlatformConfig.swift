@@ -33,16 +33,6 @@ func smk_default_mode_is_wired() -> Int32 { 1 }
 // on exactly this mistake (feedback/CLAUDE.md history: same-module
 // Swift-to-Swift calls need neither @_extern nor @c).
 
-// ble_kbd_uart_poll: Task 13 ported smk_kbd_rp2040's BLE UART transport to
-// Swift (ports/rp2040/BleHidKbdUart.swift, same module as this file) — no
-// @_extern permitted here anymore, that would be a same-module
-// redeclaration conflict (same established SourceKit lesson as
-// kb_usb_task above).
-
-// Used by BleHidKbdUart.swift's bring-up delays (not by the scan loop any more).
-@_extern(c, "sleep_ms")
-func sleep_ms(_ ms: UInt32)
-
 // Real microsecond clock for the shared scan pacer (ports/common/ScanIdle.swift):
 // time_us_64() is an out-of-line pico-sdk function reading the 1 MHz timer.
 @_extern(c, "time_us_64")
@@ -60,7 +50,4 @@ func smk_now_ms() -> UInt32 { UInt32(truncatingIfNeeded: time_us_64() / 1000) }
 @c
 func smk_platform_poll() {
     kb_usb_task()
-    #if SMK_BOARD_KBD_RP2040
-    ble_kbd_uart_poll()
-    #endif
 }

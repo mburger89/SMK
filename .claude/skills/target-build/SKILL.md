@@ -1,6 +1,6 @@
 ---
 name: target-build
-description: Build (and optionally flash) SMK firmware for a specific hardware target — esp32c6, pico, pico_w, pico2, pico2_w, smk_kbd_rp2040, nrf52840, nrf52840_feather, stm32f4, or stm32wb. Use whenever the user asks to build, compile, or flash the firmware for one of these boards, or asks which command builds a given target.
+description: Build (and optionally flash) SMK firmware for a specific hardware target — esp32c6, pico, pico_w, pico2, pico2_w, smk_kbd_rp2040, ortho60_rp2040, nrf52840, nrf52840_feather, stm32f4, or stm32wb. Use whenever the user asks to build, compile, or flash the firmware for one of these boards, or asks which command builds a given target.
 ---
 
 # SMK Target Build
@@ -14,7 +14,7 @@ differ per family.
 
 Map whatever the user said to one of these exact target names. If it's
 ambiguous (e.g. just "pico"), ask which — don't guess between `pico`,
-`pico_w`, `pico2`, `pico2_w`, and `smk_kbd_rp2040`.
+`pico_w`, `pico2`, `pico2_w`, `smk_kbd_rp2040`, and `ortho60_rp2040`.
 
 | User says | Target |
 |---|---|
@@ -24,6 +24,7 @@ ambiguous (e.g. just "pico"), ask which — don't guess between `pico`,
 | Pico 2, RP2350 | `pico2` |
 | Pico 2 W | `pico2_w` |
 | smk_kbd_rp2040, the custom RP2040 PCB | `smk_kbd_rp2040` |
+| ortho60_rp2040, Ortho60, the 5x12 ortholinear RP2040 PCB | `ortho60_rp2040` |
 | nRF52840, nrf52840dk | `nrf52840` |
 | Feather nRF52840 Express, Adafruit Feather nRF52840 | `nrf52840_feather` |
 | STM32F4, Black Pill, WeAct | `stm32f4` |
@@ -46,7 +47,7 @@ If `export.sh` fails or the user hasn't sourced ESP-IDF, tell them to run
 it themselves first — don't try to reconstruct the ESP-IDF environment by
 hand.
 
-### pico / pico_w / pico2 / pico2_w / smk_kbd_rp2040
+### pico / pico_w / pico2 / pico2_w / smk_kbd_rp2040 / ortho60_rp2040
 
 ```bash
 export PICO_SDK_PATH=~/pico-sdk   # skip if already set/exported
@@ -55,11 +56,11 @@ export PICO_SDK_PATH=~/pico-sdk   # skip if already set/exported
 
 (`./build_rp2040.sh` with no argument builds plain `pico`.)
 
-Produces `build_rp2040_<target>/smk_rp2040.uf2`. `pico2`/`pico2_w` need the
-Swift development-snapshot toolchain (see CLAUDE.md's RP2040 Prerequisites)
-— a build failure citing a missing stdlib for `armv8m.main-none-none-eabi`
-means the installed toolchain doesn't support RP2350 yet, not a bug in the
-build script.
+Produces `build_rp2040_<target>/smk_rp2040.uf2`. All targets, RP2350
+(`pico2`/`pico2_w`) included, need Swift 6.4.0-RELEASE or later (see
+CLAUDE.md's RP2040 Prerequisites) — a build failure citing a missing stdlib
+for `armv8m.main-none-none-eabi` means an older toolchain was picked up, not
+a bug in the build script.
 
 To flash: put the board in BOOTSEL mode, then:
 ```bash

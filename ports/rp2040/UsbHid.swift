@@ -32,6 +32,18 @@ func tud_hid_n_keyboard_report(_ instance: UInt8, _ reportID: UInt8, _ modifier:
 @_extern(c, "smk_keymap_usb_service")
 func smk_keymap_usb_service()
 
+#if SMK_AUTO_CONNECTION
+// Real functions in usbd.h (tud_ready is the static inline one: nothing to bind).
+@_extern(c, "tud_mounted")
+func tud_mounted() -> Bool
+
+@_extern(c, "tud_suspended")
+func tud_suspended() -> Bool
+
+func smkUsbMounted() -> Bool { tud_mounted() }
+func smkUsbSuspended() -> Bool { tud_suspended() }
+#endif
+
 func init_wired_link() {
     // rhport 0, nil rh_init: same "backward compatible tusb_init(void)" path
     // the tusb_init() macro takes, defaulting to device role/full-speed per

@@ -65,3 +65,22 @@ private func allBytes(_ pixels: InlineArray<9, UInt8>, equal value: UInt8) -> Bo
     smkLedStripSetPixel(&span, index: 3, numLeds: 60, r: 1, g: 2, b: 3)
     #expect(allBytes(pixels, equal: 0xAA))
 }
+
+@Test func ledScaleMapsEndsAndMidpoint() {
+    #expect(smkLedScale(255, max: 64) == 64)
+    #expect(smkLedScale(0, max: 64) == 0)
+    #expect(smkLedScale(128, max: 64) == 32)
+    #expect(smkLedScale(2, max: 64) == 1)     // rounds: truncation gives 0
+    #expect(smkLedScale(254, max: 64) == 64)  // rounds: truncation gives 63
+    for v in 0...255 { #expect(smkLedScale(UInt8(v), max: 255) == UInt8(v)) }
+}
+
+@Test func ledScaleNeverExceedsCap() {
+    var last: UInt8 = 0
+    for v in 0...255 {
+        let s = smkLedScale(UInt8(v), max: 64)
+        #expect(s <= 64)
+        #expect(s >= last)   // monotonic
+        last = s
+    }
+}

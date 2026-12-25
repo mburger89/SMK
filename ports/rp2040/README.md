@@ -69,14 +69,30 @@ cp build_rp2040_pico/smk_rp2040.uf2 /Volumes/RPI-RP2/
 picotool load -f build_rp2040_pico/smk_rp2040.uf2
 ```
 
-## Pico W — Wireless
+## Boards with a Raspberry Pi Radio Module 2 (RM2)
 
-On Pico W the firmware starts USB HID immediately. `toggle_conn` (the `toggle_conn` keymap action) switches the active transport:
+Both are chip-down RP2040 boards with an RM2 (CYW43439) on the Pico W's pins, so they build with `PICO_BOARD=pico_w` and use the Pico W's radio path. Per-key SK6812MINI-E RGB, capped at 25 % brightness; USB HID and BLE. Build-only: not yet verified on hardware.
 
-- **Wired** (default) → USB HID reports
-- **Bluetooth** → BLE HID-over-GATT; the board advertises as "SMK Keyboard"
+- **smk_kbd_rp2040** (Rev B): 59-key 5×12.
 
-BLE bonding credentials are not yet persisted across power cycles (scaffolded — see `BleHidPicoW.swift`).
+  ```bash
+  ./build_rp2040.sh smk_kbd_rp2040
+  ```
+
+- **ortho60_rp2040**: 60-key 5×12 ortholinear; the LED power rail (GPIO18) is on only while an LED is lit.
+
+  ```bash
+  ./build_rp2040.sh ortho60_rp2040
+  ```
+
+## Wireless (Pico W, Pico 2 W and the RM2 boards)
+
+BLE is HID-over-GATT; the board advertises as "SMK Keyboard". The `toggle_conn` keymap action switches the active transport.
+
+- **Pico W / Pico 2 W**: boots on **Wired** (USB HID); `toggle_conn` switches between USB and Bluetooth.
+- **smk_kbd_rp2040 / ortho60_rp2040**: automatic. USB while a host has mounted the board and isn't suspended, Bluetooth otherwise; `toggle_conn` pins the choice until power-off. USB remote wakeup is not implemented, so a keypress won't wake a sleeping computer over USB.
+
+BLE bonds are persisted across power cycles through pico-sdk's `pico_btstack_flash_bank` (not yet verified on hardware).
 
 ## Pin assignments
 

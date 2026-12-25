@@ -66,19 +66,36 @@ enable_language(Swift)
 # PICO_BOARD tells pico-sdk which *electrical* hardware descriptor to use
 # (flash size/timing, crystal, default pin muxing). SMK_TARGET_BOARD picks
 # which *application* pin map / feature set SMK itself uses (matrix GPIOs,
-# RGB chain, BLE transport). These are usually the same ("pico" / "pico_w"),
-# but the custom smk_kbd_rp2040 chip-down PCB (see ~/esp/SMK_Keyboard)
-# reuses PICO_BOARD=pico as its electrical descriptor — its external flash
-# (Winbond W25Q16JV) and 12MHz crystal are electrically identical to the
-# stock Pico's own (generate_kbd_rp2040.py deliberately chose the same part
-# Raspberry Pi's Pico uses) — while selecting its own real matrix/RGB/BLE
-# code paths via this separate variable. Set by build_rp2040.sh; defaults to
-# mirroring PICO_BOARD for plain `cmake ... -DPICO_BOARD=pico_w` invocations.
+# RGB chain). These are usually the same ("pico" / "pico_w"), but the custom
+# smk_kbd_rp2040 PCB (Rev B, see ~/esp/SMK_Keyboard) carries an RM2 radio
+# module on the Pico W's exact pins (WL_ON 23, DATA 24, CS 25, CLK 29) with
+# the Pico W's 12MHz crystal and W25Q16JV flash, so it is built with
+# PICO_BOARD=pico_w, and BLE is the Pico W path unchanged, while its own
+# matrix/RGB are selected via this separate variable. ortho60_rp2040 (5x12,
+# see ~/esp/SMK_Ortho60) carries the same RM2 wiring. Set by build_rp2040.sh;
+# defaults to mirroring PICO_BOARD for plain `cmake ... -DPICO_BOARD=pico_w`
+# invocations.
 set(SMK_TARGET_BOARD "${PICO_BOARD}" CACHE STRING
-    "SMK application board profile: pico | pico_w | pico2 | pico2_w | smk_kbd_rp2040")
-set(SMK_IS_KBD_RP2040 FALSE)
+    "SMK application board profile: pico | pico_w | pico2 | pico2_w | smk_kbd_rp2040 | ortho60_rp2040")
+# Custom boards carrying the RM2 radio module (smk_kbd_rp2040, ortho60_rp2040).
+# A new one joins this list and the SMK_RM2_BOARD_DEFINE block below.
+set(SMK_IS_RM2_BOARD FALSE)
+if(SMK_TARGET_BOARD STREQUAL "smk_kbd_rp2040" OR SMK_TARGET_BOARD STREQUAL "ortho60_rp2040")
+    set(SMK_IS_RM2_BOARD TRUE)
+endif()
+if(SMK_IS_RM2_BOARD AND NOT PICO_BOARD STREQUAL "pico_w")
+    message(FATAL_ERROR "SMK_TARGET_BOARD=${SMK_TARGET_BOARD} carries an RM2 module on the Pico W pins and needs PICO_BOARD=pico_w, not ${PICO_BOARD}.")
+endif()
+# The board define (C and Swift) selecting the compiled-in keymap and matrix.
 if(SMK_TARGET_BOARD STREQUAL "smk_kbd_rp2040")
-    set(SMK_IS_KBD_RP2040 TRUE)
+    set(SMK_RM2_BOARD_DEFINE SMK_BOARD_KBD_RP2040)
+elseif(SMK_TARGET_BOARD STREQUAL "ortho60_rp2040")
+    set(SMK_RM2_BOARD_DEFINE SMK_BOARD_ORTHO60_RP2040)
+endif()
+# Every build with a CYW43 radio (Pico W, Pico 2 W and the RM2 boards).
+set(SMK_HAS_CYW43 FALSE)
+if(PICO_BOARD STREQUAL "pico_w" OR PICO_BOARD STREQUAL "pico2_w")
+    set(SMK_HAS_CYW43 TRUE)
 endif()
 set(SMK_IS_RP2350 FALSE)
 if(SMK_TARGET_BOARD STREQUAL "pico2" OR SMK_TARGET_BOARD STREQUAL "pico2_w")
@@ -146,47 +163,31 @@ set(PLATFORM_C_SRCS
     platform/platform_glue.c
 )
 
-if(SMK_IS_KBD_RP2040)
-    # smk_kbd_rp2040 has a real 59-key SK6812MINI-E chain (RGBLighting
-    # is opt-in/off elsewhere, but always-on here since the hardware exists)
-    # and its own CYW43439-over-UART BLE transport instead of Pico W's
-    # SPI-wired one — now Swift (BleHidKbdUart.swift), with only the
-    # narrow struct-literal/inline-function/macro remainder left in C
-    # (platform/uart_driver_vtable.c — see that file's own header comment).
+# BLE HID bring-up: BleHidPicoW.swift on every board, with its own internal
+# #if SMK_ENABLE_BLE / #else split (the #else is the no-radio boards' nil
+# BLE transport; see SMK_ENABLE_BLE swiftc -D below).
+list(APPEND SHARED_SWIFT_SRCS "${CMAKE_CURRENT_SOURCE_DIR}/BleHidPicoW.swift")
+# The shared HID-over-GATT logic references BTstack symbols unconditionally
+# (its @c entry points are link roots), so it is only in the source list for
+# the boards that actually link BTstack.
+if(SMK_HAS_CYW43)
+    list(APPEND SHARED_SWIFT_SRCS "${CMAKE_CURRENT_SOURCE_DIR}/../common/BleHidGatt.swift")
+endif()
+
+if(SMK_IS_RM2_BOARD)
+    # Both RM2 boards have a real SK6812MINI-E chain, one LED per key
+    # (smk_kbd_rp2040: 59, ortho60_rp2040: 60). RGBLighting is opt-in/off
+    # elsewhere, but always-on here since the hardware exists.
     list(APPEND SHARED_SWIFT_SRCS
         "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/smk/RGBLighting.swift"
         "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/LEDChainMapping.swift"
+        # Automatic USB/Bluetooth selection: RM2 boards only (SMK_AUTO_CONNECTION).
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/AutoConnection.swift"
         "${CMAKE_CURRENT_SOURCE_DIR}/LedStripDriverPIO.swift"
-        "${CMAKE_CURRENT_SOURCE_DIR}/BleHidKbdUart.swift"
-        # Shared HID-over-GATT logic (GATT/SM/adv setup, packet handler,
-        # send_keyboard_report) — BleHidKbdUart.swift keeps only this
-        # board's UART/CYW43439 transport bring-up.
-        "${CMAKE_CURRENT_SOURCE_DIR}/../common/BleHidGatt.swift"
     )
     list(APPEND PLATFORM_C_SRCS
         platform/ws2812_pio_shim.c
-        platform/uart_driver_vtable.c
-        platform/cyw43439_patchram.c
-        # profile_data[] (from smk_hid.h, generated below) needs a real
-        # translation unit to be instantiated in — shared with the
-        # pico_w/pico2_w, nrf52840 and stm32wb builds (see that file's own
-        # header comment).
-        ../common/smk_hid_gatt_data.c
     )
-else()
-    # Plain Pico / Pico W / Pico 2 / Pico 2 W: BLE HID glue is now Swift
-    # (BleHidPicoW.swift) — always compiled in for these boards, exactly
-    # like the deleted ble_hid.c was, with its own internal
-    # #if SMK_ENABLE_BLE / #else split providing the plain-Pico no-op
-    # stubs (see SMK_ENABLE_BLE swiftc -D below).
-    list(APPEND SHARED_SWIFT_SRCS "${CMAKE_CURRENT_SOURCE_DIR}/BleHidPicoW.swift")
-    # The shared HID-over-GATT logic references BTstack symbols
-    # unconditionally (its @c entry points are link roots), so it is
-    # only in the source list for the boards that actually link BTstack —
-    # BleHidPicoW.swift's #else branch supplies the plain-Pico stubs.
-    if(PICO_BOARD STREQUAL "pico_w" OR PICO_BOARD STREQUAL "pico2_w")
-        list(APPEND SHARED_SWIFT_SRCS "${CMAKE_CURRENT_SOURCE_DIR}/../common/BleHidGatt.swift")
-    endif()
 endif()
 
 # swift-mmio: its MMIO sources compile flat into the smk_rp2040 module and
@@ -239,28 +240,16 @@ target_link_libraries(smk_rp2040
 )
 
 # ---------------------------------------------------------------------------
-# BLE: three distinct paths depending on SMK_TARGET_BOARD.
-#   - pico_w: Pico W's onboard CYW43 (SPI-wired) + BTstack BLE HID (scaffolded,
-#             unchanged from before this board existed).
-#   - smk_kbd_rp2040: chip-down CYW43439 wired over a dedicated 4-wire
-#             UART instead of SPI (see generate_kbd_rp2040.py's GPIO map) —
-#             needs BTstack's generic H4/UART transport, not pico_cyw43_arch
-#             (which assumes the SPI/PIO wiring pico-sdk's cyw43-driver talks
-#             to), plus BTstack's own btstack_chipset_bcm PatchRAM driver
-#             (chipset/bcm/ in the vendored BTstack source, added as a raw
-#             source file below since pico_btstack's CMakeLists.txt doesn't
-#             expose it as its own library target) and the async_context-
-#             based run loop (pico_btstack_run_loop_async_context) so
-#             BTstack's HCI/L2CAP/SM state machines actually get pumped from
-#             this project's cooperative tick loop. See BleHidKbdUart.swift
-#             (and platform/uart_driver_vtable.c for the narrow C remainder)
-#             for what's implemented vs. the one remaining gap (the actual
-#             PatchRAM firmware bytes — see platform/cyw43439_patchram.c).
-#   - plain pico: no radio at all; BleHidPicoW.swift's #else stub branch
-#             is compiled instead (see SHARED_SWIFT_SRCS above).
+# BLE: the CYW43 radio (Pico W, Pico 2 W and the RM2 boards, all over the same
+# SPI/PIO wiring) + BTstack BLE HID, through pico-sdk's own cyw43 driver and
+# HCI transport. Plain Pico / Pico 2 have no radio: BleHidPicoW.swift's #else
+# branch is compiled instead (see SHARED_SWIFT_SRCS above).
 # ---------------------------------------------------------------------------
-if((PICO_BOARD STREQUAL "pico_w" OR PICO_BOARD STREQUAL "pico2_w") AND NOT SMK_IS_KBD_RP2040)
-    message(STATUS "Building for ${PICO_BOARD} — enabling CYW43 + BTstack BLE HID")
+# For an RM2 layout that turns out marginal at the default gSPI clock.
+option(SMK_CYW43_SLOW_CLOCK "Slow the CYW43 gSPI clock (CYW43_PIO_CLOCK_DIV_INT=4)" OFF)
+
+if(SMK_HAS_CYW43)
+    message(STATUS "Building for ${SMK_TARGET_BOARD} — enabling CYW43 + BTstack BLE HID")
 
     # Generate smk_hid.h from smk_hid.gatt in the build directory.
     pico_btstack_make_gatt_header(smk_rp2040 PRIVATE
@@ -283,7 +272,7 @@ if((PICO_BOARD STREQUAL "pico_w" OR PICO_BOARD STREQUAL "pico2_w") AND NOT SMK_I
         # this library). That init also installs the bond TLV over
         # pico_btstack_flash_bank (see the bank-placement block below).
         # Without it cyw43_arch_init() never called hci_init(), so BTstack
-        # had no transport at all on these two boards.
+        # had no transport at all on these boards.
         pico_btstack_cyw43
     )
 
@@ -295,60 +284,17 @@ if((PICO_BOARD STREQUAL "pico_w" OR PICO_BOARD STREQUAL "pico2_w") AND NOT SMK_I
     )
 
     target_compile_definitions(smk_rp2040 PRIVATE SMK_ENABLE_BLE)
-elseif(SMK_IS_KBD_RP2040)
-    message(STATUS "Building for smk_kbd_rp2040 — enabling CYW43439-over-UART BLE HID + RGB")
-
-    # Generate smk_hid.h from smk_hid.gatt in the build directory (same GATT
-    # profile as Pico W — the HID-over-GATT service doesn't depend on transport).
-    pico_btstack_make_gatt_header(smk_rp2040 PRIVATE
-        "${CMAKE_CURRENT_SOURCE_DIR}/platform/smk_hid.gatt"
-    )
-
-    target_link_libraries(smk_rp2040
-        pico_btstack_base         # BTstack core (run loop glue) — transport-agnostic
-        pico_btstack_ble
-        pico_btstack_run_loop_async_context # async_context-driven run loop (see BleHidKbdUart.swift)
-        pico_async_context_poll   # plain polling async_context — nothing here is IRQ-driven
-        hardware_uart              # CYW43439 HCI link (GPIO20/21, +CTS/RTS on 22/23)
-        hardware_pio                # SK6812MINI-E chain driver
-        pico_btstack_flash_bank     # hal_flash_bank_t for the bond TLV (BleHidKbdUart.swift)
-    )
-
-    # This board's own transport never goes through btstack_cyw43_init(), so
-    # it sets up the TLV itself: platform/smk_bond_tlv.c ->
-    # ports/common/smk_btstack_tlv.c. No Swift bank-erase helper exists here
-    # (pico-sdk's bank erases through flash_safe_execute at runtime).
-    target_sources(smk_rp2040 PRIVATE
-        platform/smk_bond_tlv.c
-        ../common/smk_btstack_tlv.c
-    )
-    target_compile_definitions(smk_rp2040 PRIVATE SMK_BOND_NO_SPARE_ERASE)
-
-    # btstack_chipset_bcm.c isn't exposed as its own pico_btstack library
-    # target, so it's added directly here as a source file. Same story for
-    # hci_transport_h4.c: pico_btstack_base's own CMakeLists.txt doesn't
-    # compile it in (Pico W's onboard CYW43 talks over cyw43-driver's SPI/PIO
-    # link, not literal UART H4, so pico-sdk has no need for it) -- but this
-    # board's dedicated 4-wire BT UART does need it, for hci_transport_h4_instance()
-    # (used in init_ble_hid() below). PICO_BTSTACK_PATH is set by
-    # pico_btstack's own CMakeLists.txt (promoted via
-    # pico_promote_common_scope_vars() once pico_btstack_base is linked
-    # above); fall back to pico-sdk's own default location if for some
-    # reason it isn't visible yet in this scope.
-    if(NOT PICO_BTSTACK_PATH)
-        set(PICO_BTSTACK_PATH "${PICO_SDK_PATH}/lib/btstack")
+    if(SMK_CYW43_SLOW_CLOCK)
+        target_compile_definitions(smk_rp2040 PRIVATE CYW43_PIO_CLOCK_DIV_INT=4)
     endif()
-    target_sources(smk_rp2040 PRIVATE
-        "${PICO_BTSTACK_PATH}/chipset/bcm/btstack_chipset_bcm.c"
-        "${PICO_BTSTACK_PATH}/src/hci_transport_h4.c"
-    )
-    target_include_directories(smk_rp2040 PRIVATE
-        "${PICO_BTSTACK_PATH}/chipset/bcm"
-    )
+else()
+    message(STATUS "Building for ${SMK_TARGET_BOARD} — USB HID only, BLE stubs active")
+endif()
 
-    target_include_directories(smk_rp2040 PRIVATE
-        "${CMAKE_CURRENT_BINARY_DIR}"    # smk_hid.h lands here
-        "${CMAKE_CURRENT_SOURCE_DIR}/platform"
+# What is specific to an RM2 board and not to the radio: its RGB chain.
+if(SMK_IS_RM2_BOARD)
+    target_link_libraries(smk_rp2040
+        hardware_pio                # SK6812MINI-E chain driver
     )
 
     # Generate ws2812.pio.h from the PIO program used by ws2812_pio_shim.c.
@@ -357,15 +303,28 @@ elseif(SMK_IS_KBD_RP2040)
     )
 
     target_compile_definitions(smk_rp2040 PRIVATE
-        SMK_ENABLE_BLE            # reused by smk_hid.gatt / profile plumbing
-        SMK_BOARD_KBD_RP2040
+        ${SMK_RM2_BOARD_DEFINE}
         SMK_RGB_AVAILABLE
     )
-else()
-    message(STATUS "Building for plain Pico — USB HID only, BLE stubs active")
 endif()
 
-# BLE bond persistence flash layout (all three BLE boards, which use
+# ortho60_rp2040's crystal is about 10 mm from the chip with its load caps on the
+# back, so give it longer to start (SMK_Ortho60/README.md).
+if(SMK_TARGET_BOARD STREQUAL "ortho60_rp2040")
+    target_compile_definitions(smk_rp2040 PRIVATE PICO_XOSC_STARTUP_DELAY_MULTIPLIER=64)
+endif()
+
+# For a QSPI flash layout that turns out marginal at the default clock: a second
+# boot stage built from the board's default boot2 source, with the flash clock
+# divider raised from 2 to 4.
+option(SMK_FLASH_SLOW_CLOCK "Boot2 flash clock divider 4 instead of 2" OFF)
+if(SMK_FLASH_SLOW_CLOCK)
+    pico_define_boot_stage2(smk_boot2_slow "${PICO_DEFAULT_BOOT_STAGE2_FILE}")
+    target_compile_definitions(smk_boot2_slow PRIVATE PICO_FLASH_SPI_CLKDIV=4)
+    pico_set_boot_stage2(smk_rp2040 smk_boot2_slow)
+endif()
+
+# BLE bond persistence flash layout (every CYW43 board, which uses
 # pico-sdk's pico_btstack_flash_bank). Two 4 KB banks, directly below the
 # keymap sector (FlashBackend.swift, platform/smk_flash_layout.h):
 #   RP2040 family: bank 0 = flash size - 12 KB, bank 1 = - 8 KB, keymap = - 4 KB.
@@ -380,14 +339,12 @@ if(PICO_BOARD STREQUAL "pico2_w")
 else()
     set(SMK_BOND_OFFSET_FROM_END 12288)
 endif()
-if(SMK_IS_KBD_RP2040 OR PICO_BOARD STREQUAL "pico_w" OR PICO_BOARD STREQUAL "pico2_w")
+if(SMK_HAS_CYW43)
     target_compile_definitions(smk_rp2040 PRIVATE
         PICO_FLASH_BANK_TOTAL_SIZE=8192
         "PICO_FLASH_BANK_STORAGE_OFFSET=(PICO_FLASH_SIZE_BYTES-${SMK_BOND_OFFSET_FROM_END})"
     )
-    if(NOT SMK_IS_KBD_RP2040)
-        target_sources(smk_rp2040 PRIVATE platform/smk_bond_tlv.c)
-    endif()
+    target_sources(smk_rp2040 PRIVATE platform/smk_bond_tlv.c)
 endif()
 
 # ---------------------------------------------------------------------------
@@ -494,15 +451,15 @@ option(SMK_BLE_FAST_CONN_PARAMS "Request fast BLE connection parameters after co
 if(SMK_BLE_FAST_CONN_PARAMS)
     set(_smk_swift_defs "${_smk_swift_defs} -DSMK_BLE_FAST_CONN_PARAMS")
 endif()
-if(SMK_IS_KBD_RP2040)
-    set(_smk_swift_defs "${_smk_swift_defs} -DSMK_BOARD_KBD_RP2040 -DSMK_RGB_AVAILABLE")
+if(SMK_IS_RM2_BOARD)
+    set(_smk_swift_defs "${_smk_swift_defs} -D${SMK_RM2_BOARD_DEFINE} -DSMK_RGB_AVAILABLE -DSMK_AUTO_CONNECTION")
 endif()
 # Mirrors the C-side target_compile_definitions(smk_rp2040 PRIVATE
-# SMK_ENABLE_BLE) set above for pico_w/pico2_w — BleHidPicoW.swift's own
+# SMK_ENABLE_BLE) set above for the CYW43 boards — BleHidPicoW.swift's own
 # #if SMK_ENABLE_BLE needs this as a bare swiftc -D (Swift-level
 # conditional compilation), not just the -Xcc -D ${_compile_defs} form
 # ClangImporter sees, same reasoning as SMK_RGB_AVAILABLE above.
-if((PICO_BOARD STREQUAL "pico_w" OR PICO_BOARD STREQUAL "pico2_w") AND NOT SMK_IS_KBD_RP2040)
+if(SMK_HAS_CYW43)
     set(_smk_swift_defs "${_smk_swift_defs} -DSMK_ENABLE_BLE")
 endif()
 

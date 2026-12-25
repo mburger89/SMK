@@ -24,7 +24,7 @@
 
 // RGB backlight config (smk_has_rgb_backlight/smk_rgb_gpio) — both boards
 // that compile RGBLighting.swift in (ESP32-C6 via -DSMK_RGB_AVAILABLE in
-// main/CMakeLists.txt; smk_kbd_rp2040 via SMK_RGB_AVAILABLE in
+// main/CMakeLists.txt; smk_kbd_rp2040 and ortho60_rp2040 via SMK_RGB_AVAILABLE in
 // ports/rp2040/CMakeLists.txt) now provide these as plain, same-module
 // Swift functions — ESP32-C6 in SmkConfig.swift, RP2040 in
 // ports/rp2040/LedStripDriverPIO.swift (Task 10). No @_extern declaration
@@ -230,6 +230,12 @@ func app_main_swift() {
     // if/else, not a ternary of literals: a ternary becomes a String and links String.utf8CString.
     if currentMode == .wired { kb_log("Default connection mode: WIRED") }
     else { kb_log("Default connection mode: BLUETOOTH") }
+    #if SMK_AUTO_CONNECTION
+    var auto = AutoConnection()
+    var releaseRetries = 0 // scans a refused release report has been offered again
+    currentMode = auto.mode(usbMounted: smkUsbMounted(), usbSuspended: smkUsbSuspended())
+    kb_log("Connection mode: AUTOMATIC")
+    #endif
 
     // Factory-reset escape hatch: hold the key at row 0 / col 0 during boot
     // to erase the stored keymap and fall back to the compiled default.
@@ -363,6 +369,15 @@ func app_main_swift() {
         smkLatencyStats.observeScan(raw: rawScan, clean: cleanScan, nowUs: t0)
         #endif
 
+        #if SMK_AUTO_CONNECTION
+        let autoMode = auto.mode(usbMounted: smkUsbMounted(), usbSuspended: smkUsbSuspended())
+        if autoMode != currentMode {
+            currentMode = autoMode
+            if currentMode == .wired { kb_log("Connection switched to: WIRED") }
+            else { kb_log("Connection switched to: BLUETOOTH") }
+        }
+        #endif
+
         let result = processKeyEvents(
             cleanScan: cleanScan,
             lastScan: lastScan,
@@ -427,6 +442,12 @@ func app_main_swift() {
                 kb_log("toggle_conn ignored: this board has no wired HID bridge")
             }
         }
+        #if SMK_AUTO_CONNECTION
+        // processKeyEvents has already flipped currentMode: hold that choice.
+        if result.connectionEvents.contains(where: { $0 != .ignored }) {
+            auto.pin(currentMode)
+        }
+        #endif
 
         // Send only when the report actually changed (or the transport mode
         // did) — HID hosts only need deltas. The previous unconditional
@@ -439,7 +460,26 @@ func app_main_swift() {
         // a 1 ms scan with a 1 ms endpoint interval). Then nothing is
         // recorded as sent, and the next scan offers the then-current report
         // again instead of silently losing the transition.
-        if report != lastSentReport || currentMode != lastSentMode {
+        #if SMK_AUTO_CONNECTION
+        var releasePending = false
+        // Release held keys on the transport being left. A live USB host that refuses is
+        // usually only busy, so retry next scan, at most smkReleaseMaxRetries times: a host that
+        // stops draining the endpoint must not block Bluetooth for ever. An unplugged or
+        // suspended one may never accept, so give up at once.
+        if let old = smkReleaseTarget(lastSentReport: lastSentReport, lastSentMode: lastSentMode,
+                                      mode: currentMode) {
+            let accepted = router.send(HIDReport(), mode: old)
+            releasePending = smkReleaseShouldRetry(accepted: accepted, releaseMode: old,
+                                                   usbMounted: smkUsbMounted(),
+                                                   usbSuspended: smkUsbSuspended(),
+                                                   retries: releaseRetries)
+            if !releasePending { lastSentReport = HIDReport() }
+        }
+        releaseRetries = releasePending ? releaseRetries + 1 : 0
+        #else
+        let releasePending = false
+        #endif
+        if !releasePending && (report != lastSentReport || currentMode != lastSentMode) {
             if router.send(report, mode: currentMode) {
                 lastSentReport = report
                 lastSentMode = currentMode

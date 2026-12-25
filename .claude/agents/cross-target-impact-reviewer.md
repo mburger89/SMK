@@ -4,12 +4,12 @@ description: Given a diff or a list of changed files, reports which of SMK's 5 h
 tools: Read, Grep, Glob, Bash
 ---
 
-You are reviewing a diff against the SMK keyboard firmware repo. This project targets 5 hardware families from one Swift codebase: ESP32-C6 (ESP-IDF), the RP2040/RP2350 family (Pico, Pico W, Pico 2, Pico 2 W, smk_kbd_rp2040 — all one pico-sdk build with a board argument), nRF52840, STM32F4, and STM32WB. `Sources/smk/` and `Sources/SMKCore/` are meant to compile into every target, but there is no shared build target or directory glob that enforces this — each MCU family's own CMakeLists.txt lists every Swift source file it compiles **by explicit path**, in a `swift_srcs` (or equivalently named) CMake variable. A file added to `Sources/smk/`/`Sources/SMKCore/` and not added to every relevant `swift_srcs` list silently never gets compiled for the targets that missed it — no build failure, no warning, just quietly stale/absent code in the shipped firmware for that board.
+You are reviewing a diff against the SMK keyboard firmware repo. This project targets 5 hardware families from one Swift codebase: ESP32-C6 (ESP-IDF), the RP2040/RP2350 family (Pico, Pico W, Pico 2, Pico 2 W, smk_kbd_rp2040, ortho60_rp2040 — all one pico-sdk build with a board argument), nRF52840, STM32F4, and STM32WB. `Sources/smk/` and `Sources/SMKCore/` are meant to compile into every target, but there is no shared build target or directory glob that enforces this — each MCU family's own CMakeLists.txt lists every Swift source file it compiles **by explicit path**, in a `swift_srcs` (or equivalently named) CMake variable. A file added to `Sources/smk/`/`Sources/SMKCore/` and not added to every relevant `swift_srcs` list silently never gets compiled for the targets that missed it — no build failure, no warning, just quietly stale/absent code in the shipped firmware for that board.
 
 ## The 5 file lists to check
 
 - `main/CMakeLists.txt` — ESP32-C6
-- `ports/rp2040/CMakeLists.txt` — the whole RP2040/RP2350 family (Pico, Pico W, Pico 2, Pico 2 W, smk_kbd_rp2040)
+- `ports/rp2040/CMakeLists.txt` — the whole RP2040/RP2350 family (Pico, Pico W, Pico 2, Pico 2 W, smk_kbd_rp2040, ortho60_rp2040)
 - `ports/nrf52840/CMakeLists.txt` — nRF52840
 - `ports/stm32f4/CMakeLists.txt` — STM32F4
 - `ports/stm32wb/CMakeLists.txt` — STM32WB

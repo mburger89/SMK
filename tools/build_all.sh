@@ -1,19 +1,19 @@
 #!/bin/bash
 # tools/build_all.sh — the gate every phase of the Swift 6.4 adoption must pass.
-# Clean-builds all 11 targets into build_gate/<target> (never touches your
+# Clean-builds all 12 targets into build_gate/<target> (never touches your
 # own build*/ dirs), runs host tests, records sizes and exported symbols.
 # Written for macOS /bin/bash 3.2: no associative arrays.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 NOTES=docs/superpowers/notes/swift64-sizes.md
-ALL=(esp32c6 pico pico_w pico2 pico2_w smk_kbd_rp2040 nrf52840dk feather_nrf52840 samd21 stm32f4 stm32wb)
+ALL=(esp32c6 pico pico_w pico2 pico2_w smk_kbd_rp2040 nrf52840dk feather_nrf52840 samd21 stm32f4 stm32wb ortho60_rp2040)
 TARGETS=("${ALL[@]}")
 LABEL="$(git rev-parse --short HEAD)"; BASELINE=""; CHECK_POLLS=0; SYMBASE=0; ESP_SIZE=0
-# Row the +2 % size check compares against: recorded after the flash/RAM cuts (2026-11-17) on the
-# SDK commits pinned in CLAUDE.md (Prerequisites → "Pinned SDK versions"):
-# the October 6.4-baseline row was measured on unrecorded SDK checkouts.
-AGAINST="6.4.2-bonds"
+# Row the +2 % size check compares against: recorded after the RM2 radio boards landed (2026-12-24),
+# on the SDK commits pinned in CLAUDE.md (Prerequisites → "Pinned SDK versions"). 6.4.2-bonds, the
+# previous default, stays in the sizes file as a reference row.
+AGAINST="6.4.2-rm2"
 while [ $# -gt 0 ]; do
   case "$1" in
     --baseline) BASELINE="$2"; LABEL="$2"; shift 2 ;;
@@ -38,7 +38,7 @@ GCC=(-DCMAKE_C_COMPILER=$ARM/arm-none-eabi-gcc -DCMAKE_CXX_COMPILER=$ARM/arm-non
 elf_of() {
   case $1 in
     esp32c6|esp32c6_idle) echo build_gate/$1/my_swift_keyboard.elf ;;
-    pico|pico_w|pico2|pico2_w|smk_kbd_rp2040) echo build_gate/$1/smk_rp2040.elf ;;
+    pico|pico_w|pico2|pico2_w|smk_kbd_rp2040|ortho60_rp2040) echo build_gate/$1/smk_rp2040.elf ;;
     nrf52840dk|feather_nrf52840) echo build_gate/$1/smk_nrf52840 ;;
     *) echo build_gate/$1/smk_$1 ;;
   esac
@@ -65,8 +65,8 @@ build_one() {
         # SDKCONFIG inside the build dir: the gate must not read (or be fooled by) a stale,
         # git-ignored root ./sdkconfig, which would make sdkconfig.defaults edits inert.
         idf.py -B "$d" -DIDF_TARGET=esp32c6 -DSDKCONFIG="$PWD/$d/sdkconfig" build ) >"$d.log" 2>&1 ;;
-    pico|pico_w|pico2|pico2_w|smk_kbd_rp2040)
-      local pb=$t; [ "$t" = smk_kbd_rp2040 ] && pb=pico
+    pico|pico_w|pico2|pico2_w|smk_kbd_rp2040|ortho60_rp2040)
+      local pb=$t; case $t in smk_kbd_rp2040|ortho60_rp2040) pb=pico_w ;; esac
       { cmake -G Ninja -S ports/rp2040 -B "$d" -DPICO_BOARD=$pb -DSMK_TARGET_BOARD=$t "${GCC[@]}" && ninja -C "$d"; } >"$d.log" 2>&1 ;;
     nrf52840dk|feather_nrf52840)
       { cmake -G Ninja -S ports/nrf52840 -B "$d" -DSMK_TARGET_BOARD=$t && ninja -C "$d"; } >"$d.log" 2>&1 ;;
@@ -103,11 +103,11 @@ for i in "${!TARGETS[@]}"; do
 done
 
 # The stack-protector canary seed (ports/common/StackGuard.swift, ports/<port>/StackGuardSeed.swift) must
-# be linked on the five hand-rolled ARM builds and the five RP2040-family builds: main() stores smk_stack_guard_seed() into
+# be linked on the five hand-rolled ARM builds and the six RP2040-family builds: main() stores smk_stack_guard_seed() into
 # __stack_chk_guard, which is otherwise a constant-0 .bss word.
 for i in "${!TARGETS[@]}"; do
   t=${TARGETS[$i]}
-  case $t in nrf52840dk|feather_nrf52840|stm32f4|stm32wb|samd21|pico|pico_w|pico2|pico2_w|smk_kbd_rp2040) ;; *) continue ;; esac
+  case $t in nrf52840dk|feather_nrf52840|stm32f4|stm32wb|samd21|pico|pico_w|pico2|pico2_w|smk_kbd_rp2040|ortho60_rp2040) ;; *) continue ;; esac
   [ "${FLASH[$i]}" = FAIL ] && continue
   ty=$("$(tool_of "$t" nm)" "$(elf_of "$t")" | awk '$NF=="smk_stack_guard_seed" {print $2}')
   if [ "$ty" = T ]; then echo "PASS stackguard $t smk_stack_guard_seed linked"
@@ -205,7 +205,7 @@ done
 # whose sector comes from smk_keymap_store_offset(): the last 4 KB sector, or the one before it on RP2350
 # (erratum RP2350-E10 keeps the last sector free, ports/rp2040/platform/smk_flash_layout.h). The function is
 # one literal load, so the expected offset is read straight from its disassembly.
-rp_store_off() { case $1 in pico|pico_w|smk_kbd_rp2040) echo 001ff000 ;; pico2|pico2_w) echo 003fe000 ;; esac; }
+rp_store_off() { case $1 in pico|pico_w|smk_kbd_rp2040|ortho60_rp2040) echo 001ff000 ;; pico2|pico2_w) echo 003fe000 ;; esac; }
 for i in "${!TARGETS[@]}"; do
   t=${TARGETS[$i]}
   [ -n "$(rp_store_off "$t")" ] || continue
@@ -216,14 +216,14 @@ for i in "${!TARGETS[@]}"; do
   else echo "FAIL store $t smk_keymap_store_offset is not 0x$(rp_store_off "$t")"; fail=1; fi
 done
 
-# RP2040-family BLE bond persistence (design F2): the three BLE boards link le_device_db_tlv.c, which
-# dereferences its TLV unconditionally, so each must link a TLV setup (pico_w/pico2_w via pico-sdk's
-# btstack_cyw43_init, smk_kbd_rp2040 via platform/smk_bond_tlv.c) and the pico-sdk flash bank under it.
+# RP2040-family BLE bond persistence (design F2): the CYW43 boards link le_device_db_tlv.c, which
+# dereferences its TLV unconditionally, so each must link a TLV setup (pico_w, pico2_w,
+# smk_kbd_rp2040 and ortho60_rp2040 all via pico-sdk's btstack_cyw43_init) and the pico-sdk flash bank under it.
 # The bank placement itself (directly below the keymap sector) is pinned by
 # _Static_asserts in ports/rp2040/platform/smk_bond_tlv.c. Plain pico/pico2 have no BLE: none of it may link.
 for i in "${!TARGETS[@]}"; do
   t=${TARGETS[$i]}
-  case $t in pico_w|pico2_w|smk_kbd_rp2040|pico|pico2) ;; *) continue ;; esac
+  case $t in pico_w|pico2_w|smk_kbd_rp2040|ortho60_rp2040|pico|pico2) ;; *) continue ;; esac
   [ "${FLASH[$i]}" = FAIL ] && continue
   syms=$("$(tool_of "$t" nm)" "$(elf_of "$t")")
   case $t in
@@ -236,6 +236,25 @@ for i in "${!TARGETS[@]}"; do
         if grep -q " T $sym\$" <<<"$syms"; then echo "PASS bonds $t $sym linked"
         else echo "FAIL bonds $t $sym missing (bonds not persistent, or NULL TLV dereference)"; fail=1; fi
       done ;;
+  esac
+done
+
+# The CYW43 radio path: every CYW43 board brings its radio up through pico-sdk's cyw43_arch_init.
+# The RM2 boards (smk_kbd_rp2040 Rev B, ortho60_rp2040) must also carry nothing of the removed Rev A UART radio (H4
+# transport, Broadcom chipset driver, PatchRAM).
+for i in "${!TARGETS[@]}"; do
+  t=${TARGETS[$i]}
+  case $t in pico_w|pico2_w|smk_kbd_rp2040|ortho60_rp2040) ;; *) continue ;; esac
+  [ "${FLASH[$i]}" = FAIL ] && continue
+  # nm output into a variable, not a pipe (see the store block above).
+  syms=$("$(tool_of "$t" nm)" "$(elf_of "$t")")
+  if grep -q ' T cyw43_arch_init$' <<<"$syms"; then echo "PASS radio $t cyw43_arch_init linked"
+  else echo "FAIL radio $t cyw43_arch_init missing (no CYW43 radio bring-up)"; fail=1; fi
+  case $t in
+    smk_kbd_rp2040|ortho60_rp2040)
+      if grep -q 'hci_transport_h4_instance\|btstack_chipset_bcm_instance\|brcm_patchram_buf' <<<"$syms"; then
+        echo "FAIL radio $t links the Rev A UART radio (H4 / chipset_bcm / PatchRAM)"; fail=1
+      else echo "PASS radio $t no UART H4/PatchRAM symbols"; fi ;;
   esac
 done
 
@@ -336,13 +355,13 @@ if [ $ESP_SIZE = 1 ]; then
     esram=$("$ESPBIN/riscv32-esp-elf-size" -A "$d/my_swift_keyboard.elf" | awk '$1 ~ /^\.dram0\./ {s += $2} END {print s + 0}')
     echo "INFO esp32c6 size overlay  flash=$ef ram=$er sram=$esram"
     ESP_SIZE_ROW="| $LABEL-esp-size | $ef/$er |"
-    for _ in 2 3 4 5 6 7 8 9 10 11; do ESP_SIZE_ROW="$ESP_SIZE_ROW - |"; done
+    for _ in 2 3 4 5 6 7 8 9 10 11 12; do ESP_SIZE_ROW="$ESP_SIZE_ROW - |"; done
   else
     echo "FAIL esp32c6 size overlay build (see $d.log)"; fail=1
   fi
 fi
 
-# Rows always use the canonical 11-column order; targets not built this run are "-".
+# Rows always use the canonical 12-column order; targets not built this run are "-".
 if [ ! -f "$NOTES" ]; then
   { echo "# Swift 6.4 adoption — gate sizes"; echo; echo "flash = text+data, ram = data+bss (bytes). Cells: flash/ram."; echo
     printf '| label |'; for t in "${ALL[@]}"; do printf ' %s |' "$t"; done; echo
@@ -364,6 +383,8 @@ if [ -z "$BASELINE" ]; then
       t=${TARGETS[$i]}; f=${FLASH[$i]}; r=${RAM[$i]}; [ "$f" = FAIL ] && continue
       col=0; for j in "${!ALL[@]}"; do [ "${ALL[$j]}" = "$t" ] && col=$((j + 3)); done
       cell=$(echo "$base" | awk -F'|' -v c=$col '{gsub(/ /,"",$c); print $c}')
+      if [ -z "$cell" ]; then echo "SKIP size $t (no cell in $AGAINST)"; continue; fi
+      if [ "$cell" = - ]; then echo "FAIL size $t ('-' cell in $AGAINST)"; fail=1; continue; fi
       bf=${cell%/*}; br=${cell#*/}
       if [ $((f * 100)) -gt $((bf * 102)) ] || [ $((r * 100)) -gt $((br * 102)) ]; then
         echo "FAIL size $t flash $bf->$f ram $br->$r (>2%)"; fail=1

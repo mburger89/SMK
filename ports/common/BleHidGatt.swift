@@ -1,8 +1,8 @@
 // Shared BTstack HID-over-GATT logic — the keyboard's BLE HID service setup,
 // advertising, event handling, and report sending, identical for every
-// BTstack-based target. Compiled into four builds (see each CMakeLists):
-//   - pico_w / pico2_w  (ports/rp2040, transport: cyw43_arch — BleHidPicoW.swift)
-//   - smk_kbd_rp2040    (ports/rp2040, transport: CYW43439 over UART — BleHidKbdUart.swift)
+// BTstack-based target. Compiled into these builds (see each CMakeLists):
+//   - pico_w / pico2_w / smk_kbd_rp2040 / ortho60_rp2040
+//                       (ports/rp2040, transport: cyw43_arch — BleHidPicoW.swift)
 //   - nrf52840          (transport: SoftDevice Controller — BleHidSdc.swift)
 //   - stm32wb           (transport: CPU2 over IPCC — BleHidWb.swift)
 // The ESP32-C6 build is NOT one of them — its BLE HID is NimBLE-based
@@ -11,7 +11,8 @@
 // This file used to exist as four near-verbatim copies: the HID-over-GATT
 // halves of BleHidPicoW.swift (where the layout/constant verification notes
 // below were first established — see that file's git history for the full
-// story), BleHidKbdUart.swift, ble_hid_sdc.c, and ble_hid_wb.c. Each port
+// story), the former smk_kbd_rp2040 UART transport, ble_hid_sdc.c, and the
+// former STM32WB C transport. Each port
 // keeps only its transport bring-up and calls smk_ble_hid_gatt_setup() once
 // its HCI transport is registered (after hci_init(); this function ends
 // with hci_power_control(HCI_POWER_ON)).

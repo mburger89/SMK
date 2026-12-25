@@ -7,11 +7,11 @@ A keyboard firmware written in **Embedded Swift**, targeting the **ESP32-C6**, *
 ## Features
 - **Embedded Swift**: Leverages Swift's safety and modern syntax on bare-metal hardware. Virtually all firmware logic — drivers, BLE stacks' glue, scan loop, protocol handling — is Swift; the remaining C is confined to what Swift can't express (inline-asm intrinsics, macros, C `main()`/runtime glue) plus vendored third-party sources. The ESP32-C6 target's entire C surface is a 17-line `kb_main.c`.
 - **Multi-target**: Supports ESP32-C6 (RISC-V via ESP-IDF), RP2040/RP2350 (ARM via pico-sdk), nRF52840 (ARM via a vendored nRF5 SDK + CMake), STM32F4 (ARM via vendored CMSIS + CMake), and STM32WB (ARM via vendored CMSIS + CMake + BTstack, with its own Swift IPCC mailbox). See [`CLAUDE.md`'s Supported Targets table](CLAUDE.md#supported-targets) for the full matrix of what's working vs. build-only-so-far per target.
-- **Dual Mode**: Switch between Bluetooth and Wired (USB HID / CH9350 bridge) modes.
+- **Dual Mode**: Switch between Bluetooth and Wired (USB HID / CH9350 bridge) modes. The RP2040 RM2 boards also pick one automatically.
 - **Dynamic Matrix**: Configurable GPIO pins for rows and columns.
 - **Layer Engine**: Supports momentary layers, toggled layers, and transparent keys (similar to QMK).
 - **JSON Configuration**: Keymaps and hardware settings defined via JSON.
-- **Per-Key RGB (opt-in)**: SK6812MINI-E/WS2812 backlight driver (ESP32-C6 only), off by default.
+- **Per-Key RGB (opt-in)**: SK6812MINI-E/WS2812 backlight driver on ESP32-C6, off by default; always on for the two RP2040 RM2 boards (smk_kbd_rp2040, ortho60_rp2040), capped at 25 % brightness.
 - **Battery-Level Reporting (ESP32-C6/smk_kbd only)**: reads the board's VBAT divider and reports an estimated percentage via the BLE HID Battery Service — the ADC reading is calibrated (factory eFuse curve-fitting constants), but the voltage-to-percentage conversion is still a rough linear approximation, not yet checked against real hardware.
 - **Kconfig Board Options**: `idf.py menuconfig` toggles wired-bridge presence, default connection mode, and RGB backlight per board without touching source.
 - **Runtime Keymap Upload**: a transport-agnostic BEGIN/CHUNK/COMMIT/ERASE protocol (`Sources/SMKCore/KeymapProtocol.swift`) lets a keymap be uploaded without reflashing — over a vendor-defined USB HID interface on the USB targets, or over a custom BLE GATT service on ESP32-C6 (macOS hides the HID service from Core Bluetooth apps, so BLE upload rides its own service; see `Sources/components/smk_ble_uuids.h`). Persisted to NVS on ESP32-C6 or flash on RP2040/RP2350 (nRF52840/STM32WB currently stub the write).
@@ -105,11 +105,21 @@ SMK also targets the **Raspberry Pi Pico** (USB HID — boot + USB HID enumerati
 on a third-party RP2040 board, both HID interfaces registering; matrix scan still needs real
 switches wired), **Pico W** (USB HID + BLE scaffolded), and their RP2350-based successors
 **Pico 2** (boot + USB HID enumeration hardware-verified on a Seeed XIAO RP2350) / **Pico 2 W**
-(build-only — not yet verified on real hardware), plus a dedicated chip-down board,
-**smk_kbd_rp2040** (RP2040 QFN-56 + CYW43439, `SMK_TARGET_BOARD=smk_kbd_rp2040` — USB HID +
-per-key RGB, working; BLE over a dedicated UART to the CYW43439, not yet hardware-confirmed). The
-keyboard logic (`Sources/smk/`) is shared single-source across all of these targets; only the
-hardware platform layer differs.
+(build-only — not yet verified on real hardware), plus two chip-down boards with a Raspberry Pi
+Radio Module 2 (RM2, CYW43439). The keyboard logic (`Sources/smk/`) is shared single-source across
+all of these targets; only the hardware platform layer differs.
+
+- **smk_kbd_rp2040** (Rev B; `SMK_TARGET_BOARD=smk_kbd_rp2040`): RP2040 QFN-56 + RM2, 59-key 5×12,
+  per-key SK6812MINI-E RGB, USB HID + BLE. The RM2 is wired to the Pico W's pins (GPIO 23/24/25/29),
+  so it builds with `PICO_BOARD=pico_w` and uses the Pico W's radio path. Build-only.
+- **ortho60_rp2040** (`SMK_TARGET_BOARD=ortho60_rp2040`): RP2040 + RM2 on the same pins, 5×12
+  ortholinear COL2ROW matrix (rows GPIO 0-4, columns GPIO 5-16), 60 SK6812 LEDs on GPIO17 with the
+  LED power rail switched by GPIO18 (on only while an LED is lit). Build-only.
+
+Both RM2 boards cap per-key LED brightness at 25 % and pick the connection automatically: USB while
+a host has mounted the board and isn't suspended, Bluetooth otherwise. `toggle_conn` pins the choice
+until power-off. USB remote wakeup is not implemented, so a keypress won't wake a sleeping computer
+over USB.
 
 ### Prerequisites (RP2040)
 ```bash
@@ -138,6 +148,8 @@ export PICO_SDK_PATH=~/pico-sdk
 ./build_rp2040.sh pico_w    # Pico W (RP2040)       — USB HID + BLE
 ./build_rp2040.sh pico2     # Pico 2 (RP2350)       — USB HID only
 ./build_rp2040.sh pico2_w   # Pico 2 W (RP2350)     — USB HID + BLE
+./build_rp2040.sh smk_kbd_rp2040   # RM2 board (RP2040)  — USB HID + BLE + RGB
+./build_rp2040.sh ortho60_rp2040   # RM2 board (RP2040)  — USB HID + BLE + RGB
 ```
 
 Flash by holding **BOOTSEL**, connecting USB, then either drag the `.uf2` onto the mounted
@@ -236,7 +248,7 @@ this repo's CI.
 - **Battery-level reporting is unverified on real hardware**: the smk_kbd board's VBAT divider (IO4/ADC1_CH4) is now read and reported via the BLE HID Battery Service. The ADC reading itself is calibrated (ESP-IDF's `adc_cali_*` curve-fitting scheme, using the chip's factory eFuse constants), but the voltage-to-percentage curve is still a rough linear approximation, not a real Li-ion discharge curve — that needs charge/discharge data logged from a physical board. See `CLAUDE.md`'s smk_kbd board section for details.
 - **nRF52840 port is build-only**: no hardware verification yet, and the board's GPIO pin map in `Sources/smk/Main.swift` is an explicit placeholder that must be replaced before flashing a real board. See [`CLAUDE.md`'s nRF52840 section](CLAUDE.md#nrf52840) (Prerequisites through the "read before flashing real hardware" caveat) for the full list of known gaps (no LE bonding persistence, keymap upload accepted but not yet persisted, uncalibrated software timers).
 - **STM32F4 port is build-only, USB HID only, and its bring-up matrix isn't a real keyboard**: no WeAct Black Pill hardware verification yet, and `Sources/smk/Main.swift`'s STM32F4 board branch is a placeholder 5x5 test matrix on GPIOB, not a real layout — no board schematic exists yet (this targets the bare dev board). BLE is out of scope for this pass (a future STM32WB cycle), and the matrix is single-GPIO-port-only for now (`ports/stm32f4/GPIORegisters.swift`'s own header comment explains why). See `CLAUDE.md`'s STM32F4 Prerequisites subsection and `docs/superpowers/specs/2026-08-10-stm32f4-support-design.md`'s Future Work section.
-- **Do not distribute a build of the STM32WB or nRF52840 DK ports.** This repo is GPL-3.0, and BTstack's licence (clause 4: no commercial use) is a restriction GPL-3.0 does not allow; this is unresolved. (The separate conflict with ST's SLA0044 transport files is gone: they were replaced by a Swift mailbox, though earlier commits still contain them.) The STM32WB port is also build-only (no NUCLEO-WB55RG hardware verification yet), and its GPIO pin map is a placeholder 5x5 test matrix. Factory HSE capacitor trim is now read from OTP and applied (see `CLAUDE.md`), though unverified against a real board's RF accuracy; CPU2 still requires a separate manual flash of ST's "HCI Layer" wireless-coprocessor firmware that this project's build does not perform.
+- **Do not distribute a build of the STM32WB or nRF52840 DK ports.** This repo is GPL-3.0 (with an additional permission under section 7, see `LICENSE-EXCEPTION.md`), and BTstack's licence (clause 4: no commercial use) is a restriction GPL-3.0 does not allow; this is unresolved. (The separate conflict with ST's SLA0044 transport files is gone: they were replaced by a Swift mailbox, though earlier commits still contain them.) The STM32WB port is also build-only (no NUCLEO-WB55RG hardware verification yet), and its GPIO pin map is a placeholder 5x5 test matrix. Factory HSE capacitor trim is now read from OTP and applied (see `CLAUDE.md`), though unverified against a real board's RF accuracy; CPU2 still requires a separate manual flash of ST's "HCI Layer" wireless-coprocessor firmware that this project's build does not perform.
 
 ## IDE Support
 To enable code completion and syntax highlighting in VS Code or Xcode:
@@ -244,5 +256,22 @@ To enable code completion and syntax highlighting in VS Code or Xcode:
 2. The `Package.swift` is configured to point to your local ESP-IDF headers.
 3. Restart your Swift Language Server (SourceKit-LSP) after making changes to dependencies.
 
+## Selling builds
+
+| Target | Bluetooth stack | Licences that matter | Can builds be sold? |
+|---|---|---|---|
+| esp32c6 | NimBLE + Espressif controller | Apache-2.0 (ESP-IDF, NimBLE, controller libs) | Yes (licence only; BLE boot and advertising hardware-verified on smk_kbd) |
+| smk_kbd_rp2040, ortho60_rp2040, pico_w, pico2_w | BTstack via pico-sdk | BTstack under Raspberry Pi's grant, CYW43 driver `LICENSE.RP` | Yes, only on hardware with an RM2 or a Pico W / Pico 2 W (licence only; build-only, not hardware-verified) |
+| pico, pico2 | none | pico-sdk BSD-3-Clause, TinyUSB MIT | Yes (licence only; boot and USB enumeration hardware-verified, matrix scan not) |
+| stm32f4 | none | cmsis-device-f4 Apache-2.0, CMSIS_6 Apache-2.0, TinyUSB MIT | Yes (licence only; build-only, not hardware-verified) |
+| samd21 | none | Microchip SAMD21 device files (via TinyUSB) Apache-2.0, CMSIS_6 Apache-2.0, TinyUSB MIT | Yes (licence only; USB does not work yet) |
+| feather_nrf52840 | none | nRF5 SDK MDK and nrfx under Nordic's 5-clause licence (use only with a Nordic chip, among other terms), its startup file and CMSIS core headers Apache-2.0, TinyUSB MIT | Yes (licence only; USB enumeration hardware-verified, no matrix) |
+| stm32wb, nrf52840dk | BTstack (BlueKitchen) | BlueKitchen licence: no commercial use | No, while BTstack is used |
+
+- A sold Bluetooth product also needs Bluetooth SIG qualification and FCC/CE radio approval (a pre-certified module such as the RM2 or ESP32-C6-MINI-1 covers most of the radio part).
+- The section 7 permission requires that every copyright holder of SMK agrees to it.
+- Selling still means meeting GPL-3.0's terms (offer the corresponding source and, for a consumer device, the installation information GPLv3 section 6 requires) and each component's notice terms (for example the CYW43 driver's and pico-sdk's licence notices must ship with the binary).
+- This is not legal advice; have it checked by someone qualified before selling.
+
 ## License
-This project is licensed under the GNU General Public License v3.0 (GPL-3.0).
+This project is licensed under the GNU General Public License v3.0 (GPL-3.0), with an additional permission under section 7, see `LICENSE-EXCEPTION.md`.

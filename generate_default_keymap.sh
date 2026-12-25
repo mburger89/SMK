@@ -77,6 +77,7 @@ BOARDS = [
     "xiao_m0",
     "stm32wb_nucleo",
     "kbd_rp2040",
+    "ortho60_rp2040",
     "test_board",
     "smk_kbd",
 ]
