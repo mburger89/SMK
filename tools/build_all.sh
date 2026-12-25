@@ -10,10 +10,10 @@ NOTES=docs/superpowers/notes/swift64-sizes.md
 ALL=(esp32c6 pico pico_w pico2 pico2_w smk_kbd_rp2040 nrf52840dk feather_nrf52840 samd21 stm32f4 stm32wb ortho60_rp2040)
 TARGETS=("${ALL[@]}")
 LABEL="$(git rev-parse --short HEAD)"; BASELINE=""; CHECK_POLLS=0; SYMBASE=0; ESP_SIZE=0
-# Row the +2 % size check compares against: recorded after the flash/RAM cuts (2026-11-17) on the
-# SDK commits pinned in CLAUDE.md (Prerequisites → "Pinned SDK versions"):
-# the October 6.4-baseline row was measured on unrecorded SDK checkouts.
-AGAINST="6.4.2-bonds"
+# Row the +2 % size check compares against: recorded after the RM2 radio boards landed (2026-12-24),
+# on the SDK commits pinned in CLAUDE.md (Prerequisites → "Pinned SDK versions"). 6.4.2-bonds, the
+# previous default, stays in the sizes file as a reference row.
+AGAINST="6.4.2-rm2"
 while [ $# -gt 0 ]; do
   case "$1" in
     --baseline) BASELINE="$2"; LABEL="$2"; shift 2 ;;
