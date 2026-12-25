@@ -16,6 +16,12 @@ public func smkLedStripClampCount(_ requestedNumLeds: Int32, maxLeds: Int) -> In
     return count
 }
 
+// Scales a channel value so that 255 maps to `max`, rounded to nearest. Used to
+// cap a chain's brightness.
+public func smkLedScale(_ level: UInt8, max: UInt8) -> UInt8 {
+    UInt8((UInt16(level) * UInt16(max) + 127) / 255)
+}
+
 // Writes one pixel's RGB triplet into `pixels` at `index`, reordered to
 // the G, R, B wire order SK6812/WS2812 chains expect. Out-of-range
 // indices (negative, or >= numLeds) are a silent no-op, matching the

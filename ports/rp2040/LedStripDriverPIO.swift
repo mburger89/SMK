@@ -26,6 +26,12 @@ func sleep_us(_ us: UInt64)
 
 private let ledStripMaxLeds = 60 // ROWS*COLS of both RM2 boards
 
+// Per-channel brightness cap, so that a full-white chain stays within the
+// board's power budget. 25 % (64 of 255) is a starting value, pending the
+// LED-current hardware check. The ESP32-C6 RMT driver is deliberately not
+// capped.
+private let smkLedMaxLevel: UInt8 = 64
+
 private var pio: UnsafeMutableRawPointer? = nil
 private var sm: UInt32 = 0
 // Stays a heap array, unlike the ESP32-C6 RMT driver's InlineArray: it is
@@ -47,7 +53,10 @@ func led_strip_driver_init(_ gpioNum: Int32, _ requestedNumLeds: Int32) {
 func led_strip_set_pixel(_ index: Int32, _ r: UInt8, _ g: UInt8, _ b: UInt8) {
     guard ready else { return }
     var span = pixels.mutableSpan
-    smkLedStripSetPixel(&span, index: index, numLeds: numLeds, r: r, g: g, b: b)
+    smkLedStripSetPixel(&span, index: index, numLeds: numLeds,
+                        r: smkLedScale(r, max: smkLedMaxLevel),
+                        g: smkLedScale(g, max: smkLedMaxLevel),
+                        b: smkLedScale(b, max: smkLedMaxLevel))
 }
 
 func led_strip_refresh() {
