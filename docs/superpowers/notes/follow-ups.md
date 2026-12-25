@@ -63,7 +63,6 @@ on `swift-6.4-adoption`), all build-only.
 - Gate idea: fail if `swift_once` ever uses a `wb*_Wz` token.
 - The `WbSystemClient` entry in `tools/poll_functions.txt` is a generic-specialisation mangled name and breaks
   on a signature change.
-- The transport name could be static bytes instead of a heap copy.
 - The NVIC ISER comment in `WbMailbox.swift` cites RM0434; it should cite the ARMv7-M ARM or PM0214.
 
 ## Known gaps, documented, no fix planned yet
@@ -104,8 +103,8 @@ Full procedures: CLAUDE.md and the storage design spec.
 - **NUCLEO-WB55RG (stm32wb):** storage H1, H2, H4, H6 (ECC x8 address scale, FSD semantics).
 - **NUCLEO-WB55RG mailbox** (HCI Layer extended firmware on CPU2): BLE comes up, pairs, types, reconnects
   after reset; keymap COMMIT while disconnected; flash runs still take SEM7; CPU2 clears CH1F after reading
-  each BLE command (else BLE stalls after the first command); not releasing command-complete/status events
-  does not exhaust the event pool over a long session; note which offset the system response uses (0 or 8); USB
+  each BLE command (else BLE stalls after the first command); command-complete/status events left in the command
+  or command-status buffer (never released) do not stall CPU2 over a long session; note which offset the system response uses (0 or 8); USB
   keeps enumerating after BLE_Init (Sem5); HNOCP while connected does not corrupt command-complete delivery
   (watch for hardware-error events); CC/CS in a pool buffer is released; check CPU2 accepts it.
 - **nrf52840dk:** storage H1-H4 (1 ms partial erase and 2 ms slot spacing on silicon; COMMIT response
