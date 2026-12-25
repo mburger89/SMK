@@ -105,8 +105,8 @@ Full procedures: CLAUDE.md and the storage design spec.
   after reset; keymap COMMIT while disconnected; flash runs still take SEM7; CPU2 clears CH1F after reading
   each BLE command (else BLE stalls after the first command); command-complete/status events left in the command
   or command-status buffer (never released) do not stall CPU2 over a long session; note which offset the system response uses (0 or 8); USB
-  keeps enumerating after BLE_Init (Sem5); HNOCP while connected does not corrupt command-complete delivery
-  (watch for hardware-error events); CC/CS in a pool buffer is released; check CPU2 accepts it.
+  keeps enumerating after BLE_Init (Sem5); with controller-to-host flow control off (no HNOCP),
+  long ATT traffic does not overrun CPU2 or stall the link; CC/CS in a pool buffer is released; check CPU2 accepts it.
 - **nrf52840dk:** storage H1-H4 (1 ms partial erase and 2 ms slot spacing on silicon; COMMIT response
   time under 1 s; bonds survive reset; ~60 pair/remove cycles for a bank migration). Replace the
   placeholder pin map in `boards/nrf52840dk.json` first.

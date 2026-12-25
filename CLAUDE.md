@@ -516,6 +516,7 @@ Mailbox behaviour worth knowing (all hardware-unverified):
 - Hardware semaphore 5 is taken before CPU2 is released and held for good, so CPU2 leaves HSI48 on for USB (AN5289 §4.3/§5.2).
 - HCI events and ACL packets are copied out of the mailbox before BTstack sees them.
 - A system command response is accepted at offset 0 or 8 of the command buffer, with a matching opcode.
+- No HCI controller-to-host flow control (`ENABLE_HCI_CONTROLLER_TO_HOST_FLOW_CONTROL` is deliberately absent from `ports/stm32wb/platform/btstack_config.h`, unlike the rp2040 and nrf52840 configs). With it on, BTstack sends Host_Number_Of_Completed_Packets outside command credits, and that command could land in the shared command buffer while CPU2's answer to the previous command is still outstanding.
 
 
 Other known gaps on this port, briefly (build-only pass):
