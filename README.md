@@ -268,6 +268,7 @@ To enable code completion and syntax highlighting in VS Code or Xcode:
 
 - A sold Bluetooth product also needs Bluetooth SIG qualification and FCC/CE radio approval (a pre-certified module such as the RM2 or ESP32-C6-MINI-1 covers most of the radio part).
 - The section 7 permission requires that every copyright holder of SMK agrees to it.
+- Selling still means meeting GPL-3.0's terms (offer the corresponding source and, for a consumer device, the installation information GPLv3 section 6 requires) and each component's notice terms (for example the CYW43 driver's and pico-sdk's licence notices must ship with the binary).
 - This is not legal advice; have it checked by someone qualified before selling.
 
 ## License
