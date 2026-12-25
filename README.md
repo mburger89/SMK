@@ -6,7 +6,7 @@ A keyboard firmware written in **Embedded Swift**, targeting the **ESP32-C6**, *
 
 ## Features
 - **Embedded Swift**: Leverages Swift's safety and modern syntax on bare-metal hardware. Virtually all firmware logic — drivers, BLE stacks' glue, scan loop, protocol handling — is Swift; the remaining C is confined to what Swift can't express (inline-asm intrinsics, macros, C `main()`/runtime glue) plus vendored third-party sources. The ESP32-C6 target's entire C surface is a 17-line `kb_main.c`.
-- **Multi-target**: Supports ESP32-C6 (RISC-V via ESP-IDF), RP2040/RP2350 (ARM via pico-sdk), nRF52840 (ARM via a vendored nRF5 SDK + CMake), STM32F4 (ARM via vendored CMSIS + CMake), and STM32WB (ARM via vendored CMSIS + CMake + BTstack + a vendored IPCC transport layer). See [`CLAUDE.md`'s Supported Targets table](CLAUDE.md#supported-targets) for the full matrix of what's working vs. build-only-so-far per target.
+- **Multi-target**: Supports ESP32-C6 (RISC-V via ESP-IDF), RP2040/RP2350 (ARM via pico-sdk), nRF52840 (ARM via a vendored nRF5 SDK + CMake), STM32F4 (ARM via vendored CMSIS + CMake), and STM32WB (ARM via vendored CMSIS + CMake + BTstack, with its own Swift IPCC mailbox). See [`CLAUDE.md`'s Supported Targets table](CLAUDE.md#supported-targets) for the full matrix of what's working vs. build-only-so-far per target.
 - **Dual Mode**: Switch between Bluetooth and Wired (USB HID / CH9350 bridge) modes. The RP2040 RM2 boards also pick one automatically.
 - **Dynamic Matrix**: Configurable GPIO pins for rows and columns.
 - **Layer Engine**: Supports momentary layers, toggled layers, and transparent keys (similar to QMK).
@@ -200,29 +200,28 @@ place the three vendored dependencies these env vars point at.
 
 SMK also targets the **STM32WB** (NUCLEO-WB55RG, Arm Cortex-M4 + an on-chip Cortex-M0+ radio
 coprocessor) — USB HID (TinyUSB's `fsdev` driver) + BLE HID (ST's HCI-Layer wireless coprocessor
-firmware over a vendored IPCC transport layer, bridged into BTstack), build-only, not yet verified
+firmware over this project's own Swift IPCC mailbox, bridged into BTstack), build-only, not yet verified
 on real hardware. As with the other ports, the keyboard logic (`Sources/smk/`) is shared
 single-source; only the hardware platform layer (`ports/stm32wb/`) differs.
 
 **Read [`CLAUDE.md`'s STM32WB board section](CLAUDE.md#stm32wb-board-nucleo-wb55rg--read-before-flashing-real-hardware-and-before-distributing-a-build)
-before flashing real hardware or distributing a build of this port** — it covers an unresolved
-license conflict between this repo's GPL-3.0 license (with an additional permission under section 7, see `LICENSE-EXCEPTION.md`) and the vendored SLA0044-licensed IPCC
-transport files, plus hardware bring-up caveats (placeholder GPIO map and the separate manual CPU2
-firmware flashing step; the factory HSE capacitor trim is now read from OTP and applied, though
-unverified against a real board's RF accuracy).
+before flashing real hardware or distributing a build of this port** — it covers BTstack's
+unresolved no-commercial-use licence clause (do not distribute builds), plus hardware bring-up
+caveats (placeholder GPIO map and the separate manual CPU2 firmware flashing step; the factory HSE
+capacitor trim is now read from OTP and applied, though unverified against a real board's RF
+accuracy).
 
 ```bash
 export CMSIS_WB_PATH=~/cmsis-device-wb
 export CMSIS_CORE_PATH=~/CMSIS_6
 export TINYUSB_PATH=~/tinyusb
 export BTSTACK_PATH=~/btstack
-export STM32CUBEWB_PATH=~/STM32CubeWB
 
 ./build_stm32wb.sh
 ```
 
 See [`CLAUDE.md`'s STM32WB Prerequisites subsection](CLAUDE.md#stm32wb) for how to obtain and
-place the five vendored dependencies these env vars point at.
+place the four dependencies these env vars point at.
 
 ## Tests
 
@@ -249,7 +248,7 @@ this repo's CI.
 - **Battery-level reporting is unverified on real hardware**: the smk_kbd board's VBAT divider (IO4/ADC1_CH4) is now read and reported via the BLE HID Battery Service. The ADC reading itself is calibrated (ESP-IDF's `adc_cali_*` curve-fitting scheme, using the chip's factory eFuse constants), but the voltage-to-percentage curve is still a rough linear approximation, not a real Li-ion discharge curve — that needs charge/discharge data logged from a physical board. See `CLAUDE.md`'s smk_kbd board section for details.
 - **nRF52840 port is build-only**: no hardware verification yet, and the board's GPIO pin map in `Sources/smk/Main.swift` is an explicit placeholder that must be replaced before flashing a real board. See [`CLAUDE.md`'s nRF52840 section](CLAUDE.md#nrf52840) (Prerequisites through the "read before flashing real hardware" caveat) for the full list of known gaps (no LE bonding persistence, keymap upload accepted but not yet persisted, uncalibrated software timers).
 - **STM32F4 port is build-only, USB HID only, and its bring-up matrix isn't a real keyboard**: no WeAct Black Pill hardware verification yet, and `Sources/smk/Main.swift`'s STM32F4 board branch is a placeholder 5x5 test matrix on GPIOB, not a real layout — no board schematic exists yet (this targets the bare dev board). BLE is out of scope for this pass (a future STM32WB cycle), and the matrix is single-GPIO-port-only for now (`ports/stm32f4/GPIORegisters.swift`'s own header comment explains why). See `CLAUDE.md`'s STM32F4 Prerequisites subsection and `docs/superpowers/specs/2026-08-10-stm32f4-support-design.md`'s Future Work section.
-- **STM32WB port has an unresolved license conflict — do not distribute a build.** This repo is GPL-3.0 (with an additional permission under section 7, see `LICENSE-EXCEPTION.md`), but the vendored IPCC transport-layer files in `ports/stm32wb/platform/` (`tl_mbox.c`, `shci.c`, `shci_tl.c`, etc., sourced from STM32CubeWB) are licensed under ST's SLA0044, which forbids GPL redistribution. This was flagged during the port and deliberately deferred rather than resolved — see `CLAUDE.md`'s STM32WB board section. The port is also build-only (no NUCLEO-WB55RG hardware verification yet), and its GPIO pin map is a placeholder 5x5 test matrix. Factory HSE capacitor trim is now read from OTP and applied (see `CLAUDE.md`), though unverified against a real board's RF accuracy; CPU2 still requires a separate manual flash of ST's "HCI Layer" wireless-coprocessor firmware that this project's build does not perform.
+- **Do not distribute a build of the STM32WB or nRF52840 DK ports.** This repo is GPL-3.0 (with an additional permission under section 7, see `LICENSE-EXCEPTION.md`), and BTstack's licence (clause 4: no commercial use) is a restriction GPL-3.0 does not allow; this is unresolved. (The separate conflict with ST's SLA0044 transport files is gone: they were replaced by a Swift mailbox, though earlier commits still contain them.) The STM32WB port is also build-only (no NUCLEO-WB55RG hardware verification yet), and its GPIO pin map is a placeholder 5x5 test matrix. Factory HSE capacitor trim is now read from OTP and applied (see `CLAUDE.md`), though unverified against a real board's RF accuracy; CPU2 still requires a separate manual flash of ST's "HCI Layer" wireless-coprocessor firmware that this project's build does not perform.
 
 ## IDE Support
 To enable code completion and syntax highlighting in VS Code or Xcode:

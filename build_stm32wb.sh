@@ -8,8 +8,7 @@ set -euo pipefail
 : "${CMSIS_CORE_PATH:?Set CMSIS_CORE_PATH — see CLAUDE.md, STM32WB Prerequisites section}"
 : "${TINYUSB_PATH:?Set TINYUSB_PATH — see CLAUDE.md, STM32WB Prerequisites section}"
 : "${BTSTACK_PATH:?Set BTSTACK_PATH — see CLAUDE.md, STM32WB Prerequisites section}"
-: "${STM32CUBEWB_PATH:?Set STM32CUBEWB_PATH — see CLAUDE.md, STM32WB Prerequisites section}"
-export CMSIS_WB_PATH CMSIS_CORE_PATH TINYUSB_PATH BTSTACK_PATH STM32CUBEWB_PATH
+export CMSIS_WB_PATH CMSIS_CORE_PATH TINYUSB_PATH BTSTACK_PATH
 
 BUILD_DIR="build_stm32wb"
 
@@ -22,7 +21,6 @@ echo "==> cmsis-device-wb: ${CMSIS_WB_PATH}"
 echo "==> CMSIS_6:         ${CMSIS_CORE_PATH}"
 echo "==> TinyUSB:         ${TINYUSB_PATH}"
 echo "==> BTstack:         ${BTSTACK_PATH}"
-echo "==> STM32CubeWB:     ${STM32CUBEWB_PATH}"
 echo "==> Build dir:       ${BUILD_DIR}"
 
 cmake -G Ninja -B "${BUILD_DIR}" -S ports/stm32wb

@@ -125,13 +125,12 @@ export CMSIS_WB_PATH=~/cmsis-device-wb
 export CMSIS_CORE_PATH=~/CMSIS_6
 export TINYUSB_PATH=~/tinyusb
 export BTSTACK_PATH=~/btstack
-export STM32CUBEWB_PATH=~/STM32CubeWB
 ./build_stm32wb.sh
 ```
 
 Produces `build_stm32wb/`. Build-only per CLAUDE.md, not yet
 hardware-verified. Do not distribute a build of this port — see CLAUDE.md's
-STM32WB license-conflict note before flashing or sharing binaries.
+BTstack licence note before flashing or sharing binaries.
 
 ## Step 3: report the result
 

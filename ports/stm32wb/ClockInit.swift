@@ -30,7 +30,7 @@
 //
 // Polls read swift-mmio registers (volatile), so empty loop bodies are correct here.
 //
-// The RCC and PWR register blocks below are shared with HwIpcc.swift,
+// The RCC and PWR register blocks below are shared with WbMailbox.swift,
 // GPIOInit.swift and UsbHid.swift (this target compiles flat into one
 // module, so each block is declared exactly once, here). Every bit field
 // is declared @ReadWrite even where the hardware bit is read-only (HSERDY,
@@ -136,7 +136,7 @@ private let rccHsecrHseTuneFieldMask: UInt32 = 0x3F
 // stm32wb55xx.h's OTP_AREA_BASE/OTP_AREA_END_ADDR) is plain memory-mapped
 // flash, readable without any driver. ST's OTP manager (Middlewares/ST/
 // STM32_WPAN/utilities/otp.c — not vendored into this project, since it's
-// SLA0044-licensed like the IPCC transport files; see CLAUDE.md's STM32WB
+// SLA0044-licensed, which GPL-3.0 does not allow; see CLAUDE.md's STM32WB
 // license note) packs 8-byte records back-to-front from the top of the
 // area: 6 bytes of payload, then a 1-byte "hse_tuning" field, then a
 // 1-byte id at the very end of each record. Record id 0 (OTP_ID0, ST's
@@ -189,7 +189,7 @@ struct RCC_CR {
 // AHB2ENR (0x4C): GPIOAEN bit 0, GPIOBEN bit 1 (RCC_AHB2ENR_GPIOAEN_Pos /
 // RCC_AHB2ENR_GPIOBEN_Pos) — used by UsbHid.swift and GPIOInit.swift.
 // AHB3ENR (0x50) and C2AHB3ENR (0x150) both carry IPCCEN at bit 20
-// (RCC_AHB3ENR_IPCCEN_Pos / RCC_C2AHB3ENR_IPCCEN_Pos) — used by HwIpcc.swift.
+// (RCC_AHB3ENR_IPCCEN_Pos / RCC_C2AHB3ENR_IPCCEN_Pos) — used by WbMailbox.swift.
 @Register(bitWidth: 32)
 struct RCC_AHB2ENR {
     @ReadWrite(bits: 0..<1, as: Bool.self) var gpioaen: GPIOAEN
@@ -262,7 +262,7 @@ struct PWR_SR2 {
 
 // PWR_CR2 USV (bit 10) — VDDUSB supply valid, used by UsbHid.swift (see the
 // comment there). PWR_CR4 C2BOOT (bit 15) — releases CPU2 from reset, used
-// by HwIpcc.swift.
+// by WbMailbox.swift.
 @Register(bitWidth: 32)
 struct PWR_CR2 {
     @ReadWrite(bits: 10..<11, as: Bool.self) var usv: USV
@@ -400,39 +400,34 @@ func smk_clock_init() {
 }
 
 // The radio's low-speed/wakeup clock, needed only by the BLE path — called
-// from platform/ble_hid_wb.c's init_ble_hid() before anything can release
+// from BleHidWb.swift's init_ble_hid before anything can release
 // CPU2, not from smk_clock_init() (nothing before BLE needs the backup
-// domain). Ported from that file's former C implementation; mirrors ST's own
-// SystemClock_Config for this board (BLE_HeartRate/Core/Src/main.c:
-// __HAL_RCC_LSEDRIVE_CONFIG(RCC_LSEDRIVE_LOW), RCC_OSCILLATORTYPE_LSE,
-// RFWakeUpClockSelection = RCC_RFWKPCLKSOURCE_LSE).
+// domain). Registers and fields: RM0434, the RCC_APB1ENR1, PWR_CR1, RCC_BDCR
+// and RCC_CSR register descriptions; bit positions as in stm32wb55xx.h.
 //
 // NUCLEO-WB55RG (MB1355) is fitted with a 32.768kHz LSE crystal (X3), so
 // this is expected to succeed on real hardware; like smk_clock_init() above
 // this is a fail-stop busy-wait with no timeout.
 @c
 func smk_enable_lse_and_rf_wakeup_clock() {
-    // RTCAPB clock gates access to the backup-domain registers (BDCR). The
-    // C original followed the |= with `(void)RCC->APB1ENR1;` — a volatile
-    // read-back ensuring the clock-enable has propagated before the
-    // backup-domain accesses below. swift-mmio reads are volatile, so this
-    // read-back (and every read below) is really issued, in program order
-    // — the store-forwarding/hoisting a plain `.pointee` read suffered in
-    // this function's first build cannot happen.
+    // RCC_APB1ENR1.RTCAPBEN (bit 10, RM0434): the RTC APB clock. The read-back
+    // makes the enable take effect before the backup-domain accesses below;
+    // swift-mmio reads are volatile, so it is really issued, in order.
     rcc.apb1enr1.modify { $0.rtcapben = true }
     _ = rcc.apb1enr1.read()
 
-    // Backup-domain writes are protected out of reset.
+    // PWR_CR1.DBP (bit 8, RM0434): RCC_BDCR is write-protected out of reset.
     pwr.cr1.modify { $0.dbp = true }
     while !pwr.cr1.read().dbp {}
 
     if !rcc.bdcr.read().lserdy {
-        // RCC_LSEDRIVE_LOW, ST's choice for this board.
+        // RCC_BDCR (RM0434): LSEDRV[4:3] = 00, low drive capability; LSEON
+        // (bit 0) starts the crystal; LSERDY (bit 1) reports it stable.
         rcc.bdcr.modify { $0.raw.lsedrv = 0 }
         rcc.bdcr.modify { $0.lseon = true }
         while !rcc.bdcr.read().lserdy {}
     }
 
-    // RFWKPSEL[1:0] = 01 -> LSE feeds the RF wakeup logic.
+    // RCC_CSR.RFWKPSEL[15:14] = 01 (RM0434): LSE clocks the RF wakeup logic.
     rcc.csr.modify { $0.raw.rfwkpsel = rccCsrRfwkpselLse }
 }

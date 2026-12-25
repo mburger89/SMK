@@ -17,7 +17,7 @@
 // reset. That is now checked, not assumed: PWR_CR4.C2BOOT (bit 15,
 // stm32wb55xx.h PWR_CR4_C2BOOT) is read first, and if it is already set (for
 // example because a bootloader released CPU2 before jumping to this image,
-// since HwIpcc.swift only sets it once BLE init starts, long after main() has
+// since WbMailbox.swift only sets it once BLE init starts, long after main() has
 // stored the canary) the RNG word is skipped entirely, RNG clock and all, and
 // the canary is the UID + SRAM mix alone. When C2BOOT is clear CPU1 owns the
 // peripheral alone. The RNG is disabled and its clock gated off again before
