@@ -51,7 +51,7 @@ flash = text+data, ram = data+bss (bytes). Cells: flash/ram.
 | followups2 | 668264/545484 | 45576/3596 | 358656/10320 | 43524/3208 | 355112/9940 | 116292/6652 | 136960/9460 | 40212/4896 | 51264/9436 | 33684/3180 | 94896/10720 |
 | merge-main | 668264/545484 | 45576/3596 | 358656/10320 | 43524/3208 | 355112/9940 | 116292/6652 | 137044/9460 | 37720/4884 | 51264/9436 | 33684/3180 | 94896/10720 |
 | followups3 | 668264/545484 | 45576/3596 | 358680/10324 | 43676/3208 | 355296/9944 | 116332/6660 | 138884/9508 | 37720/4884 | 51264/9436 | 33700/3180 | 95280/10760 |
-| wb-mailbox | 668264/545484 | 45576/3596 | 358680/10324 | 43676/3208 | 355296/9944 | 116332/6660 | 138884/9508 | 37720/4884 | 51264/9436 | 33700/3180 | 95812/10808 |
+| wb-mailbox | 668264/545484 | 45576/3596 | 358680/10324 | 43676/3208 | 355296/9944 | 116332/6660 | 138884/9508 | 37720/4884 | 51264/9436 | 33700/3180 | 95664/10864 |
 
 **2026-11-16, re-baseline.** The `6.4.2-check` and `6.4.2-sdk-2026-11-16` rows were built with Swift 6.4.2 on freshly re-cloned SDKs, now pinned in CLAUDE.md under Prerequisites → "Pinned SDK versions". The repo tree matched `phase3`. Five targets diverged from `phase3`, and none of it is Swift:
 - The Pico family (bundled TinyUSB) is byte-identical, so Swift 6.4.2 codegen didn't change.
@@ -85,4 +85,4 @@ Final vs `6.4.2-latency`: esp32c6 -3.1 %, pico -40.9 %, pico_w -46.7 %, pico2 -3
 
 **2026-11-27, RP2040 bond persistence (`6.4.2-bonds` baseline, now the gate's default row).** Growth from `6.4.2-storage` (flash/ram, bytes): pico_w +258416/+2324, pico2_w +257976/+2324, smk_kbd_rp2040 +2240/+28; every other target unchanged. pico_w and pico2_w now link `pico_btstack_cyw43`, which brings the CYW43 Bluetooth firmware blob and the HCI transport: before this they had no BTstack transport at all (`cyw43_arch_init()` never called `hci_init()`), so the jump is the cost of their BLE existing, not overhead. smk_kbd_rp2040 grew by pico-sdk's flash bank and the TLV. `6.4.2-storage` stays as the pre-bonds reference row.
 
-**2026-12-24, STM32WB clean-room mailbox (`wb-mailbox`).** Only stm32wb changed from `followups3`: 95280/10760 -> 95812/10808 (+532/+48 B), from replacing ST's IPCC transport layer with Swift (`WbMailbox`, `WbShci`, `BleHidWb`, SMKCore `WbMailboxCodec`/`WbMailboxLogic`) plus the AN5289 review fixes (semaphore 5, event copies on the stack, response at offset 0 or 8). Every other target is byte-identical.
+**2026-12-24, STM32WB clean-room mailbox (`wb-mailbox`).** Only stm32wb changed from `followups3`: 95280/10760 -> 95664/10864 (+384/+104 B), from replacing ST's IPCC transport layer with Swift (`WbMailbox`, `WbShci`, `BleHidWb`, SMKCore `WbMailboxCodec`/`WbMailboxLogic`) plus the AN5289 review fixes (semaphore 5, event copies on the stack, response at offset 0 or 8), the final-review queue/buffer checks, and no controller-to-host flow control on stm32wb (-308 B). Every other target is byte-identical.
