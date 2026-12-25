@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Build SMK firmware for Raspberry Pi Pico/Pico 2 (RP2040/RP2350), Pico W,
-# or the custom smk_kbd_rp2040 PCB with an RM2 radio module (see ~/esp/SMK_Keyboard).
+# or the custom PCBs with an RM2 radio module: smk_kbd_rp2040 (see ~/esp/SMK_Keyboard)
+# and ortho60_rp2040 (see ~/esp/SMK_Ortho60).
 # Usage:
 #   ./build_rp2040.sh                  # plain Pico (USB HID only)
 #   ./build_rp2040.sh pico_w           # Pico W  (USB HID + BLE scaffolded)
 #   ./build_rp2040.sh pico2            # Pico 2  (RP2350, USB HID only)
 #   ./build_rp2040.sh pico2_w          # Pico 2 W (RP2350, USB HID + BLE scaffolded)
 #   ./build_rp2040.sh smk_kbd_rp2040   # custom PCB, Rev B (USB HID + RGB + BLE via RM2)
+#   ./build_rp2040.sh ortho60_rp2040   # 5x12 ortholinear PCB (USB HID + RGB + BLE via RM2)
 #   PICO_BOARD=pico_w ./build_rp2040.sh
 
 set -euo pipefail
@@ -22,9 +24,10 @@ export PICO_SDK_PATH
 # Pico W's 12MHz crystal and W25Q16JV flash, so PICO_BOARD=pico_w is its
 # pico-sdk hardware descriptor and BLE works exactly as on a Pico W. The
 # board-specific bits (matrix pins, RGB chain) are selected independently via
-# SMK_TARGET_BOARD, which CMakeLists.txt branches on.
+# SMK_TARGET_BOARD, which CMakeLists.txt branches on. ortho60_rp2040 wires the RM2
+# the same way.
 SMK_TARGET_BOARD="${BOARD}"
-if [ "${BOARD}" = "smk_kbd_rp2040" ]; then
+if [ "${BOARD}" = "smk_kbd_rp2040" ] || [ "${BOARD}" = "ortho60_rp2040" ]; then
     PICO_BOARD_ARG="pico_w"
 else
     PICO_BOARD_ARG="${BOARD}"

@@ -1,4 +1,5 @@
-// SK6812MINI-E chain driver (PIO-based), smk_kbd_rp2040 board only —
+// SK6812MINI-E chain driver (PIO-based), the RM2 boards (smk_kbd_rp2040 and
+// ortho60_rp2040) only —
 // Swift port of the former ports/rp2040/platform/led_strip_driver.c.
 // State-machine claiming/program-loading stays in ws2812_pio_shim.c (see
 // that file's header comment for why); everything else — pixel buffer
@@ -23,7 +24,7 @@ func smk_ws2812_put_blocking(_ pio: UnsafeMutableRawPointer?, _ sm: UInt32, _ da
 @_extern(c, "sleep_us")
 func sleep_us(_ us: UInt64)
 
-private let ledStripMaxLeds = 60 // matches ROWS*COLS in generate_kbd_rp2040.py
+private let ledStripMaxLeds = 60 // ROWS*COLS of both RM2 boards
 
 private var pio: UnsafeMutableRawPointer? = nil
 private var sm: UInt32 = 0
@@ -67,9 +68,9 @@ func led_strip_clear() {
     led_strip_refresh()
 }
 
-// This board always has real SK6812MINI-E hardware on a fixed pin
+// These boards always have real SK6812MINI-E hardware on a fixed pin
 // (unlike ESP32-C6's Kconfig-gated version), so RGB is simply always-on.
-// GPIO17 = RGB_GPIO per generate_kbd_rp2040.py's GPIO map.
+// GPIO17 = RGB_GPIO in both boards' GPIO maps.
 func smk_has_rgb_backlight() -> Int32 { 1 }
 func smk_rgb_gpio() -> Int32 { 17 }
 
@@ -84,9 +85,19 @@ struct PIOLEDChain: LEDChain {
     mutating func clear() { led_strip_clear() }
 }
 
+#if SMK_BOARD_ORTHO60_RP2040
+private let smkVledEnableGpio: UInt32 = 18
+#endif
+
 // Neither driver's init reports failure (a failed init leaves `ready` false
 // and every later call is a no-op), so this never returns nil.
 func makeLEDChain(gpio: Int32, count: Int) -> (any LEDChain)? {
+    #if SMK_BOARD_ORTHO60_RP2040
+    // The LED rail is switched and off until this pin is driven high.
+    gpio_init(smkVledEnableGpio)
+    smk_gpio_set_dir(smkVledEnableGpio, true)
+    smk_gpio_put(smkVledEnableGpio, true)
+    #endif
     led_strip_driver_init(gpio, Int32(count))
     return PIOLEDChain()
 }

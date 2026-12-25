@@ -71,19 +71,26 @@ enable_language(Swift)
 # module on the Pico W's exact pins (WL_ON 23, DATA 24, CS 25, CLK 29) with
 # the Pico W's 12MHz crystal and W25Q16JV flash, so it is built with
 # PICO_BOARD=pico_w, and BLE is the Pico W path unchanged, while its own
-# matrix/RGB are selected via this separate variable. Set by build_rp2040.sh;
+# matrix/RGB are selected via this separate variable. ortho60_rp2040 (5x12,
+# see ~/esp/SMK_Ortho60) carries the same RM2 wiring. Set by build_rp2040.sh;
 # defaults to mirroring PICO_BOARD for plain `cmake ... -DPICO_BOARD=pico_w`
 # invocations.
 set(SMK_TARGET_BOARD "${PICO_BOARD}" CACHE STRING
-    "SMK application board profile: pico | pico_w | pico2 | pico2_w | smk_kbd_rp2040")
-# Custom boards carrying the RM2 radio module. A new one joins this list and
-# adds its own board define in the SMK_IS_RM2_BOARD blocks below.
+    "SMK application board profile: pico | pico_w | pico2 | pico2_w | smk_kbd_rp2040 | ortho60_rp2040")
+# Custom boards carrying the RM2 radio module (smk_kbd_rp2040, ortho60_rp2040).
+# A new one joins this list and the SMK_RM2_BOARD_DEFINE block below.
 set(SMK_IS_RM2_BOARD FALSE)
-if(SMK_TARGET_BOARD STREQUAL "smk_kbd_rp2040")
+if(SMK_TARGET_BOARD STREQUAL "smk_kbd_rp2040" OR SMK_TARGET_BOARD STREQUAL "ortho60_rp2040")
     set(SMK_IS_RM2_BOARD TRUE)
 endif()
 if(SMK_IS_RM2_BOARD AND NOT PICO_BOARD STREQUAL "pico_w")
     message(FATAL_ERROR "SMK_TARGET_BOARD=${SMK_TARGET_BOARD} carries an RM2 module on the Pico W pins and needs PICO_BOARD=pico_w, not ${PICO_BOARD}.")
+endif()
+# The board define (C and Swift) selecting the compiled-in keymap and matrix.
+if(SMK_TARGET_BOARD STREQUAL "smk_kbd_rp2040")
+    set(SMK_RM2_BOARD_DEFINE SMK_BOARD_KBD_RP2040)
+elseif(SMK_TARGET_BOARD STREQUAL "ortho60_rp2040")
+    set(SMK_RM2_BOARD_DEFINE SMK_BOARD_ORTHO60_RP2040)
 endif()
 # Every build with a CYW43 radio (Pico W, Pico 2 W and the RM2 boards).
 set(SMK_HAS_CYW43 FALSE)
@@ -168,8 +175,9 @@ if(SMK_HAS_CYW43)
 endif()
 
 if(SMK_IS_RM2_BOARD)
-    # smk_kbd_rp2040 has a real 59-key SK6812MINI-E chain (RGBLighting
-    # is opt-in/off elsewhere, but always-on here since the hardware exists).
+    # Both RM2 boards have a real SK6812MINI-E chain, one LED per key
+    # (smk_kbd_rp2040: 59, ortho60_rp2040: 60). RGBLighting is opt-in/off
+    # elsewhere, but always-on here since the hardware exists.
     list(APPEND SHARED_SWIFT_SRCS
         "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/smk/RGBLighting.swift"
         "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/LEDChainMapping.swift"
@@ -293,9 +301,25 @@ if(SMK_IS_RM2_BOARD)
     )
 
     target_compile_definitions(smk_rp2040 PRIVATE
-        SMK_BOARD_KBD_RP2040
+        ${SMK_RM2_BOARD_DEFINE}
         SMK_RGB_AVAILABLE
     )
+endif()
+
+# ortho60_rp2040's crystal is about 10 mm from the chip with its load caps on the
+# back, so give it longer to start (SMK_Ortho60/README.md).
+if(SMK_TARGET_BOARD STREQUAL "ortho60_rp2040")
+    target_compile_definitions(smk_rp2040 PRIVATE PICO_XOSC_STARTUP_DELAY_MULTIPLIER=64)
+endif()
+
+# For a QSPI flash layout that turns out marginal at the default clock: a second
+# boot stage built from the board's default boot2 source, with the flash clock
+# divider raised from 2 to 4.
+option(SMK_FLASH_SLOW_CLOCK "Boot2 flash clock divider 4 instead of 2" OFF)
+if(SMK_FLASH_SLOW_CLOCK)
+    pico_define_boot_stage2(smk_boot2_slow "${PICO_DEFAULT_BOOT_STAGE2_FILE}")
+    target_compile_definitions(smk_boot2_slow PRIVATE PICO_FLASH_SPI_CLKDIV=4)
+    pico_set_boot_stage2(smk_rp2040 smk_boot2_slow)
 endif()
 
 # BLE bond persistence flash layout (every CYW43 board, which uses
@@ -426,7 +450,7 @@ if(SMK_BLE_FAST_CONN_PARAMS)
     set(_smk_swift_defs "${_smk_swift_defs} -DSMK_BLE_FAST_CONN_PARAMS")
 endif()
 if(SMK_IS_RM2_BOARD)
-    set(_smk_swift_defs "${_smk_swift_defs} -DSMK_BOARD_KBD_RP2040 -DSMK_RGB_AVAILABLE")
+    set(_smk_swift_defs "${_smk_swift_defs} -D${SMK_RM2_BOARD_DEFINE} -DSMK_RGB_AVAILABLE")
 endif()
 # Mirrors the C-side target_compile_definitions(smk_rp2040 PRIVATE
 # SMK_ENABLE_BLE) set above for the CYW43 boards — BleHidPicoW.swift's own

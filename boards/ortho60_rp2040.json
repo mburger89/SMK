@@ -1,0 +1,38 @@
+{
+    "comment": [
+        "ortho60_rp2040 board (RP2040 QFN-56 chip-down + RM2 radio module),",
+        "5x12 ortholinear, 60 keys. Source of truth for pin assignments:",
+        "~/esp/SMK_Ortho60/README.md",
+        "ROW0-4 = GPIO0-4 (sense inputs, pull-down)",
+        "COL0-11 = GPIO5-16 (strobe outputs)",
+        "RGB_GPIO = GPIO17 (SK6812MINI-E chain, 60 LEDs, via level shifter)",
+        "VLED enable = GPIO18 (LED rail switch, off until driven high)",
+        "RM2 on the Pico W pins: WL_ON = GPIO23, DATA = GPIO24, CS = GPIO25,",
+        "CLK = GPIO29 (driven by pico-sdk, see ports/rp2040/BleHidPicoW.swift).",
+        "VBAT sense on GPIO26 is unused. GPIO19-22 and GPIO27-28 are spare.",
+        "colsAreDriven:1 because the matrix is COL2ROW (see KeyMatrix.swift)."
+    ],
+    "board": "ortho60_rp2040",
+    "define": "SMK_BOARD_ORTHO60_RP2040",
+    "matrix": {
+        "rows": [0, 1, 2, 3, 4],
+        "cols": [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
+        "colsAreDriven": 1
+    },
+    "layers": [
+        [
+            ["key:escape", "key:1", "key:2", "key:3", "key:4", "key:5", "key:6", "key:7", "key:8", "key:9", "key:0", "key:backspace"],
+            ["key:tab", "key:q", "key:w", "key:e", "key:r", "key:t", "key:y", "key:u", "key:i", "key:o", "key:p", "key:backslash"],
+            ["mod:leftCtrl", "key:a", "key:s", "key:d", "key:f", "key:g", "key:h", "key:j", "key:k", "key:l", "key:semicolon", "key:quote"],
+            ["mod:leftShift", "key:z", "key:x", "key:c", "key:v", "key:b", "key:n", "key:m", "key:comma", "key:period", "key:slash", "key:enter"],
+            ["mod:leftCtrl", "mo:1", "mod:leftGUI", "mod:leftAlt", "key:space", "key:space", "key:space", "key:space", "key:left", "key:down", "key:up", "key:right"]
+        ],
+        [
+            ["key:grave", "key:f1", "key:f2", "key:f3", "key:f4", "key:f5", "key:f6", "key:f7", "key:f8", "key:f9", "key:f10", "key:delete"],
+            ["trans", "key:f11", "key:f12", "trans", "trans", "trans", "trans", "key:minus", "key:equal", "key:leftBracket", "key:rightBracket", "trans"],
+            ["trans", "trans", "trans", "trans", "trans", "trans", "trans", "trans", "trans", "trans", "trans", "trans"],
+            ["trans", "trans", "trans", "trans", "trans", "trans", "trans", "trans", "trans", "trans", "trans", "trans"],
+            ["toggle_conn", "trans", "trans", "trans", "trans", "trans", "trans", "trans", "key:home", "key:pageDown", "key:pageUp", "key:end"]
+        ]
+    ]
+}

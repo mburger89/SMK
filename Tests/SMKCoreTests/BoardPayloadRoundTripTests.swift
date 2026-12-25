@@ -51,7 +51,7 @@ private func expectedAction(_ token: String) -> KeyAction {
 }
 
 @Test func everyBoardPayloadDecodesToItsJSON() throws {
-    #expect(generatedBoardPayloads.count == 8)
+    #expect(generatedBoardPayloads.count == 9)
 
     for board in generatedBoardPayloads {
         let spec = try boardSpec(board.board)
@@ -100,4 +100,16 @@ private func expectedAction(_ token: String) -> KeyAction {
 @Test func hostBuildFallsBackToTheSmkKbdBoard() throws {
     let smkKbd = try #require(generatedBoardPayloads.first { $0.board == "smk_kbd" })
     #expect(defaultKeymapArray == smkKbd.bytes)
+}
+
+@Test func ortho60PayloadPinsItsMatrixAndLayers() throws {
+    let payload = try #require(generatedBoardPayloads.first { $0.board == "ortho60_rp2040" })
+    let decoded = try decodeKeymapPayload(payload.bytes.span)
+    let cfg = Config(payload: decoded)
+    #expect(cfg.rowPins == [0, 1, 2, 3, 4])
+    #expect(cfg.colPins == (5...16).map { Int32($0) })
+    #expect(cfg.colsAreDriven)
+    #expect(decoded.layers.count == 2)
+    // All 60 positions are real keys on this board: no `none` on layer 0.
+    #expect(!decoded.layers[0].joined().contains(KeyAction.none))
 }
