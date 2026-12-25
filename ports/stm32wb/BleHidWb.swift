@@ -122,10 +122,10 @@ private func wbTransportSendPacket(_ packetType: UInt8, _ packet: UnsafeMutableP
     let source = UnsafeRawBufferPointer(start: packet, count: Int(size))
     switch packetType {
     case hciCommandDataPacket:
-        // Not every command waits for HCI flow control credit
-        // (Host_Number_Of_Completed_Packets does not), so the buffer is only
-        // written once CPU2 has taken the previous one and no response can be
-        // waiting in it.
+        // Not every command waits for HCI command credit (BTstack resends
+        // HCI_Reset after an init timeout with the credit forced to 1), so the
+        // buffer is only written once CPU2 has taken the previous one and no
+        // response can be waiting in it.
         guard WbMailbox.bleCommandBufferFree() else { return -1 }
         let buffer = WbMailbox.bleCommandBuffer
         guard source.count <= buffer.count else { return -1 }

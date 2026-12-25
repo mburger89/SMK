@@ -472,8 +472,9 @@ enum WbMailbox {
     /// True once bleCommandBuffer may be written: CPU2 has taken the last
     /// command (CH1F = 0), and no BLE event is waiting, posted (C2TOC1 CH1F) or
     /// queued here, since a command response can lie in that buffer. Deviates
-    /// from sheet section 10, O12 ("no wait"): HCI flow control does not cover
-    /// every command. The reads are in this order so that an event moved by the
+    /// from sheet section 10, O12 ("no wait"): HCI command credit does not cover
+    /// every command (BTstack's HCI_Reset resend after an init timeout). The
+    /// reads are in this order so that an event moved by the
     /// interrupt in between is not missed.
     static func bleCommandBufferFree() -> Bool {
         if isBusy(chBle) || ipcc.c2toc1sr.read().value & rxBit(chBle) != 0 { return false }
