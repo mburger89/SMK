@@ -22,10 +22,16 @@ func smkReleaseTarget(lastSentReport: HIDReport, lastSentMode: ConnectionMode,
     return lastSentMode
 }
 
+/// How many scans a refused release is offered again before it is given up on.
+let smkReleaseMaxRetries = 50
+
 /// Whether a refused release report must be offered again on the next scan: only a USB host
 /// that is still live, where the refusal means a busy endpoint. Bluetooth is never retried:
-/// that transport queues (or drops on purpose) and never refuses meaningfully.
+/// that transport queues (or drops on purpose) and never refuses meaningfully. `retries` is
+/// how often this release was already offered again; at `smkReleaseMaxRetries` it is given
+/// up, since a live host may also stop draining its endpoint for good.
 func smkReleaseShouldRetry(accepted: Bool, releaseMode: ConnectionMode,
-                           usbMounted: Bool, usbSuspended: Bool) -> Bool {
+                           usbMounted: Bool, usbSuspended: Bool, retries: Int) -> Bool {
     !accepted && releaseMode == .wired && usbMounted && !usbSuspended
+        && retries < smkReleaseMaxRetries
 }

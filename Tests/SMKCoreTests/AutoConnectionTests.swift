@@ -35,13 +35,25 @@ import Testing
 
 @Test func refusedReleaseIsRetriedOnlyWhileTheUsbHostIsLive() {
     // Refused by a live USB host: its endpoint is just busy, ask again next scan.
-    #expect(smkReleaseShouldRetry(accepted: false, releaseMode: .wired, usbMounted: true, usbSuspended: false))
+    #expect(smkReleaseShouldRetry(accepted: false, releaseMode: .wired, usbMounted: true, usbSuspended: false, retries: 0))
     // Unplugged or suspended: the endpoint may never become ready.
-    #expect(!smkReleaseShouldRetry(accepted: false, releaseMode: .wired, usbMounted: false, usbSuspended: false))
-    #expect(!smkReleaseShouldRetry(accepted: false, releaseMode: .wired, usbMounted: true, usbSuspended: true))
+    #expect(!smkReleaseShouldRetry(accepted: false, releaseMode: .wired, usbMounted: false, usbSuspended: false, retries: 0))
+    #expect(!smkReleaseShouldRetry(accepted: false, releaseMode: .wired, usbMounted: true, usbSuspended: true, retries: 0))
     // Bluetooth is never retried.
-    #expect(!smkReleaseShouldRetry(accepted: false, releaseMode: .bluetooth, usbMounted: true, usbSuspended: false))
-    #expect(!smkReleaseShouldRetry(accepted: true, releaseMode: .wired, usbMounted: true, usbSuspended: false))
+    #expect(!smkReleaseShouldRetry(accepted: false, releaseMode: .bluetooth, usbMounted: true, usbSuspended: false, retries: 0))
+    #expect(!smkReleaseShouldRetry(accepted: true, releaseMode: .wired, usbMounted: true, usbSuspended: false, retries: 0))
+}
+
+@Test func refusedReleaseIsGivenUpAtTheRetryBound() {
+    // A live host that stops draining its endpoint must not block the other transport for ever.
+    func retry(after retries: Int) -> Bool {
+        smkReleaseShouldRetry(accepted: false, releaseMode: .wired, usbMounted: true,
+                              usbSuspended: false, retries: retries)
+    }
+    #expect(smkReleaseMaxRetries == 50)
+    #expect(retry(after: smkReleaseMaxRetries - 1))
+    #expect(!retry(after: smkReleaseMaxRetries))
+    #expect(!retry(after: smkReleaseMaxRetries + 1))
 }
 
 @Test func releaseIsNotAskedForAgainOnceCleared() {

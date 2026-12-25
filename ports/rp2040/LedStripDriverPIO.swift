@@ -26,9 +26,9 @@ func sleep_us(_ us: UInt64)
 
 private let ledStripMaxLeds = 60 // ROWS*COLS of both RM2 boards
 
-// Per-channel brightness cap, so that a full-white chain stays within the
-// board's power budget. 25 % (64 of 255) is a starting value, pending the
-// LED-current hardware check. The ESP32-C6 RMT driver is deliberately not
+// Per-channel brightness cap, intended to keep a full-white chain within the
+// board's power budget (pending the LED-current hardware check). 25 % (64 of
+// 255) is a starting value. The ESP32-C6 RMT driver is deliberately not
 // capped.
 private let smkLedMaxLevel: UInt8 = 64
 
@@ -41,6 +41,14 @@ private var sm: UInt32 = 0
 private var pixels = [UInt8](repeating: 0, count: ledStripMaxLeds * 3)
 private var numLeds = 0
 private var ready = false
+
+// ortho60_rp2040 switches the LED rail (VLED) with GPIO18, to save the chain's
+// quiescent current (~60 mA for 60 SK6812s) while every LED is dark.
+#if SMK_BOARD_ORTHO60_RP2040
+private let smkVledEnableGpio: UInt32 = 18
+private let smkVledPowerUpDelayUs: UInt32 = 1000 // rail and LEDs up before the first frame
+private var vledOn = false
+#endif
 
 func led_strip_driver_init(_ gpioNum: Int32, _ requestedNumLeds: Int32) {
     numLeds = smkLedStripClampCount(requestedNumLeds, maxLeds: ledStripMaxLeds)
@@ -61,6 +69,18 @@ func led_strip_set_pixel(_ index: Int32, _ r: UInt8, _ g: UInt8, _ b: UInt8) {
 
 func led_strip_refresh() {
     guard ready else { return }
+    #if SMK_BOARD_ORTHO60_RP2040
+    var lit = false
+    for i in 0..<(numLeds * 3) where pixels[i] != 0 { lit = true }
+    if !vledOn {
+        // A dark frame with the rail off: nothing to show, and no data is
+        // driven into unpowered LEDs.
+        if !lit { return }
+        smk_gpio_put(smkVledEnableGpio, true)
+        busy_wait_us_32(smkVledPowerUpDelayUs)
+        vledOn = true
+    }
+    #endif
     for i in 0..<numLeds {
         // ws2812_program_init configured an autopull, left-justified
         // 24-bit OSR shift (rgbw=false), so the packed GRB triplet must
@@ -69,6 +89,13 @@ func led_strip_refresh() {
         smk_ws2812_put_blocking(pio, sm, grb << 8)
     }
     sleep_us(300) // >=280us low period latches the frame on WS2812/SK6812
+    #if SMK_BOARD_ORTHO60_RP2040
+    // No hold-off: flush only runs when a pixel changes (RGBLighting.refreshIfDirty).
+    if !lit {
+        smk_gpio_put(smkVledEnableGpio, false)
+        vledOn = false
+    }
+    #endif
 }
 
 func led_strip_clear() {
@@ -94,18 +121,14 @@ struct PIOLEDChain: LEDChain {
     mutating func clear() { led_strip_clear() }
 }
 
-#if SMK_BOARD_ORTHO60_RP2040
-private let smkVledEnableGpio: UInt32 = 18
-#endif
-
 // Neither driver's init reports failure (a failed init leaves `ready` false
 // and every later call is a no-op), so this never returns nil.
 func makeLEDChain(gpio: Int32, count: Int) -> (any LEDChain)? {
     #if SMK_BOARD_ORTHO60_RP2040
-    // The LED rail is switched and off until this pin is driven high.
+    // The LED rail starts off; led_strip_refresh() switches it.
     gpio_init(smkVledEnableGpio)
     smk_gpio_set_dir(smkVledEnableGpio, true)
-    smk_gpio_put(smkVledEnableGpio, true)
+    smk_gpio_put(smkVledEnableGpio, false)
     #endif
     led_strip_driver_init(gpio, Int32(count))
     return PIOLEDChain()

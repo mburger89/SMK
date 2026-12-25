@@ -6,7 +6,7 @@
         "ROW0-4 = GPIO0-4 (sense inputs, pull-down)",
         "COL0-11 = GPIO5-16 (strobe outputs)",
         "RGB_GPIO = GPIO17 (SK6812MINI-E chain, 60 LEDs, via level shifter)",
-        "VLED enable = GPIO18 (LED rail switch, off until driven high)",
+        "VLED enable = GPIO18 (LED rail switch, high only while an LED is lit)",
         "RM2 on the Pico W pins: WL_ON = GPIO23, DATA = GPIO24, CS = GPIO25,",
         "CLK = GPIO29 (driven by pico-sdk, see ports/rp2040/BleHidPicoW.swift).",
         "VBAT sense on GPIO26 is unused. GPIO19-22 and GPIO27-28 are spare.",

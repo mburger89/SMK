@@ -24,7 +24,7 @@
 
 // RGB backlight config (smk_has_rgb_backlight/smk_rgb_gpio) — both boards
 // that compile RGBLighting.swift in (ESP32-C6 via -DSMK_RGB_AVAILABLE in
-// main/CMakeLists.txt; smk_kbd_rp2040 via SMK_RGB_AVAILABLE in
+// main/CMakeLists.txt; smk_kbd_rp2040 and ortho60_rp2040 via SMK_RGB_AVAILABLE in
 // ports/rp2040/CMakeLists.txt) now provide these as plain, same-module
 // Swift functions — ESP32-C6 in SmkConfig.swift, RP2040 in
 // ports/rp2040/LedStripDriverPIO.swift (Task 10). No @_extern declaration
@@ -232,6 +232,7 @@ func app_main_swift() {
     else { kb_log("Default connection mode: BLUETOOTH") }
     #if SMK_AUTO_CONNECTION
     var auto = AutoConnection()
+    var releaseRetries = 0 // scans a refused release report has been offered again
     currentMode = auto.mode(usbMounted: smkUsbMounted(), usbSuspended: smkUsbSuspended())
     kb_log("Connection mode: AUTOMATIC")
     #endif
@@ -461,16 +462,20 @@ func app_main_swift() {
         // again instead of silently losing the transition.
         #if SMK_AUTO_CONNECTION
         var releasePending = false
-        // Release held keys on the transport being left. A live USB host that refuses is only
-        // busy, so retry next scan; an unplugged or suspended one may never accept, so give up.
+        // Release held keys on the transport being left. A live USB host that refuses is
+        // usually only busy, so retry next scan, at most smkReleaseMaxRetries times: a host that
+        // stops draining the endpoint must not block Bluetooth for ever. An unplugged or
+        // suspended one may never accept, so give up at once.
         if let old = smkReleaseTarget(lastSentReport: lastSentReport, lastSentMode: lastSentMode,
                                       mode: currentMode) {
             let accepted = router.send(HIDReport(), mode: old)
             releasePending = smkReleaseShouldRetry(accepted: accepted, releaseMode: old,
                                                    usbMounted: smkUsbMounted(),
-                                                   usbSuspended: smkUsbSuspended())
+                                                   usbSuspended: smkUsbSuspended(),
+                                                   retries: releaseRetries)
             if !releasePending { lastSentReport = HIDReport() }
         }
+        releaseRetries = releasePending ? releaseRetries + 1 : 0
         #else
         let releasePending = false
         #endif
