@@ -3,8 +3,8 @@
 // BTstack-based target. Compiled into four builds (see each CMakeLists):
 //   - pico_w / pico2_w  (ports/rp2040, transport: cyw43_arch — BleHidPicoW.swift)
 //   - smk_kbd_rp2040    (ports/rp2040, transport: CYW43439 over UART — BleHidKbdUart.swift)
-//   - nrf52840          (transport: SoftDevice Controller — platform/ble_hid_sdc.c)
-//   - stm32wb           (transport: CPU2 over IPCC — platform/ble_hid_wb.c)
+//   - nrf52840          (transport: SoftDevice Controller — BleHidSdc.swift)
+//   - stm32wb           (transport: CPU2 over IPCC — BleHidWb.swift)
 // The ESP32-C6 build is NOT one of them — its BLE HID is NimBLE-based
 // (Sources/smk/BleHelper.swift + Sources/components/ble_helper.c).
 //
@@ -289,9 +289,8 @@ private func packetHandler(_ packetType: UInt8, _ channel: UInt16, _ packet: Uns
 // advertising, event-handler registration, then HCI power-on. Call exactly
 // once, after the port's HCI transport is fully registered (hci_init() has
 // run) — hci_power_control(HCI_POWER_ON) at the end is what triggers the
-// transport's own init/boot sequence. @c so the C transport files
-// (ble_hid_sdc.c, ble_hid_wb.c) can call it; the RP2040 Swift transports
-// call it same-module.
+// transport's own init/boot sequence. @c gives it a C symbol; the transports
+// (BleHidSdc.swift, BleHidWb.swift and the RP2040 ones) call it.
 @c
 func smk_ble_hid_gatt_setup() {
     l2cap_init()

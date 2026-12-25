@@ -48,6 +48,23 @@ on `swift-6.4-adoption`), all build-only.
    +2 % gate on pico/pico2). Before, newlib's `__stack_chk_init` constructor set the constant 0xFF0A0000.
    The gate `stackguard` check covers all five boards.
 
+8. [ ] **stm32wb: BLE does not recover after an HCI hardware error.** BTstack's internal power cycle never
+   re-runs the init sequence. Needs a `hardware_error_callback` doing `hci_power_control` OFF then ON, plus a
+   transport-ready kick (the transport itself boots CPU2 only once).
+
+### STM32WB mailbox, deferred by the final review
+
+- No Ready timeout and no guard for CPU2 already running (bootloader or debugger core reset): `resetChannels`
+  masks CPU2, `initTables` zeroes the pool under it, no Ready arrives, BLE stays off until a power cycle, and
+  flash takes semaphore 2 + PESD only.
+- No traces pool (facts sheet O7).
+- A FUS Ready is treated as the stack's Ready: BLE_Init then goes to FUS, and a timeout latches and disables
+  the keymap store until reset.
+- Gate idea: fail if `swift_once` ever uses a `wb*_Wz` token.
+- The `WbSystemClient` entry in `tools/poll_functions.txt` is a generic-specialisation mangled name and breaks
+  on a signature change.
+- The NVIC ISER comment in `WbMailbox.swift` cites RM0434; it should cite the ARMv7-M ARM or PM0214.
+
 ## Known gaps, documented, no fix planned yet
 
 - stm32wb: a second bond-bank migration within one boot used to erase at runtime (CPU2 may refuse it while
@@ -55,8 +72,7 @@ on `swift-6.4-adoption`), all build-only.
   Residual: a second migration inside the same connection still erases at runtime.
 - stm32wb: a keymap COMMIT/ERASE while a BLE connection is up will probably time out (CPU2 needs
   >= 25 ms of RF idle). Workaround documented: disconnect BLE before uploading.
-- stm32wb: SHCI command waits are now bounded to 2 s (strong `shci_cmd_resp_wait`, `ble_hid_wb.c`) with a
-  CPU2-unresponsive latch; FIXED, build-only. Residual: a timeout inside a flash run's `end()` (EraseActivity
+- stm32wb: SHCI command waits are bounded to 2 s (`WbSystemClient`) with a CPU2-unresponsive latch; FIXED, build-only. Residual: a timeout inside a flash run's `end()` (EraseActivity
   OFF) leaves CPU2's erase-activity state unknown, the next run is refused until reboot; and a CPU2 answering
   after 2 s is never reconciled (the latch is permanent until reset). A BLE_Init failure leaves BTstack parked
   in INITIALIZING (no retry, no error surfaced to the user).
@@ -85,6 +101,13 @@ Full procedures: CLAUDE.md and the storage design spec.
 
 - **Black Pill (stm32f4):** storage H1, H2, H7.
 - **NUCLEO-WB55RG (stm32wb):** storage H1, H2, H4, H6 (ECC x8 address scale, FSD semantics).
+- **NUCLEO-WB55RG mailbox** (HCI Layer extended firmware on CPU2): BLE comes up, pairs, types, reconnects
+  after reset; keymap COMMIT while disconnected; flash runs still take SEM7; CPU2 clears CH1F after reading
+  each BLE command (else BLE stalls after the first command); command-complete/status events left in the command
+  or command-status buffer (never released) do not stall CPU2 over a long session; note which offset the system response uses (0 or 8); USB
+  keeps enumerating after BLE_Init (Sem5); with controller-to-host flow control off (no HNOCP),
+  long ATT traffic does not overrun CPU2 or stall the link, and never trips the RX drain's 16-node cap
+  (a false queue fault); CC/CS in a pool buffer is released; check CPU2 accepts it.
 - **nrf52840dk:** storage H1-H4 (1 ms partial erase and 2 ms slot spacing on silicon; COMMIT response
   time under 1 s; bonds survive reset; ~60 pair/remove cycles for a bank migration). Replace the
   placeholder pin map in `boards/nrf52840dk.json` first.
@@ -99,5 +122,7 @@ Full procedures: CLAUDE.md and the storage design spec.
 
 ## Deferred by decision
 
-- STM32WB license conflict (GPL-3.0 vs ST SLA0044 vendored files): do not distribute a build of that
-  port until resolved.
+- BTstack licence (stm32wb, nrf52840dk): `~/btstack/LICENSE` clause 4 (no commercial use) is a restriction
+  GPL-3.0 does not allow. Do not distribute builds of these ports until resolved. pico-sdk's bundled BTstack
+  has its own terms (unchecked). The ST SLA0044 conflict was removed by the Swift mailbox rewrite; earlier
+  commits in git history still contain the ST files.

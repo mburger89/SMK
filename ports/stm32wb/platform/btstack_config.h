@@ -41,12 +41,12 @@
 #define MAX_NR_CONTROLLER_ACL_BUFFERS 3
 #define MAX_NR_CONTROLLER_SCO_PACKETS 3
 
-// Enable and configure HCI Controller to Host Flow Control to avoid shared bus overrun
-#define ENABLE_HCI_CONTROLLER_TO_HOST_FLOW_CONTROL
-#define HCI_HOST_ACL_PACKET_LEN (255+4)
-#define HCI_HOST_ACL_PACKET_NUM 3
-#define HCI_HOST_SCO_PACKET_LEN 120
-#define HCI_HOST_SCO_PACKET_NUM 3
+// No HCI controller-to-host flow control on this port (deliberately not
+// ENABLE_HCI_CONTROLLER_TO_HOST_FLOW_CONTROL): with it, BTstack sends
+// Host_Number_Of_Completed_Packets outside command credits, which could be
+// written into the shared BLE command buffer while CPU2's answer to the
+// previous command is still outstanding. Incoming data is already limited
+// by CPU2's own event pool, whose buffers return only after delivery.
 
 // LE Device DB persistence: bonds live in btstack's flash-TLV-backed LE device
 // DB (le_device_db_tlv.c) over two flash banks (ports/common/BtstackFlashBank.swift
@@ -78,7 +78,7 @@
 // Not applicable to the IPCC mailbox transport (no real UART/USB dongle
 // negotiation happens), but harmless to keep for parity with the RP2040
 // config's timeout tuning. Unlike nRF52840, this port has a real 1ms
-// SysTick behind hal_time_ms() (see ble_hid_wb.c), so this timeout means
+// SysTick behind hal_time_ms() (see BleHidWb.swift), so this timeout means
 // real milliseconds here.
 #define HCI_RESET_RESEND_TIMEOUT_MS 1000
 
