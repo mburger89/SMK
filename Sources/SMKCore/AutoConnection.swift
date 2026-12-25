@@ -21,3 +21,11 @@ func smkReleaseTarget(lastSentReport: HIDReport, lastSentMode: ConnectionMode,
     if mode == lastSentMode || lastSentReport == HIDReport() { return nil }
     return lastSentMode
 }
+
+/// Whether a refused release report must be offered again on the next scan: only a USB host
+/// that is still live, where the refusal means a busy endpoint. Bluetooth is never retried:
+/// that transport queues (or drops on purpose) and never refuses meaningfully.
+func smkReleaseShouldRetry(accepted: Bool, releaseMode: ConnectionMode,
+                           usbMounted: Bool, usbSuspended: Bool) -> Bool {
+    !accepted && releaseMode == .wired && usbMounted && !usbSuspended
+}

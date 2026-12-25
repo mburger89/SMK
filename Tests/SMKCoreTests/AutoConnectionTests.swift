@@ -33,8 +33,19 @@ import Testing
     #expect(smkReleaseTarget(lastSentReport: HIDReport(), lastSentMode: .bluetooth, mode: .wired) == nil)
 }
 
-@Test func releaseIsAskedForOnlyOnce() {
-    // After the loop sends the release it records lastSentReport = HIDReport(),
-    // so the next scan, still on the new mode with the old lastSentMode, asks for nothing.
+@Test func refusedReleaseIsRetriedOnlyWhileTheUsbHostIsLive() {
+    // Refused by a live USB host: its endpoint is just busy, ask again next scan.
+    #expect(smkReleaseShouldRetry(accepted: false, releaseMode: .wired, usbMounted: true, usbSuspended: false))
+    // Unplugged or suspended: the endpoint may never become ready.
+    #expect(!smkReleaseShouldRetry(accepted: false, releaseMode: .wired, usbMounted: false, usbSuspended: false))
+    #expect(!smkReleaseShouldRetry(accepted: false, releaseMode: .wired, usbMounted: true, usbSuspended: true))
+    // Bluetooth is never retried.
+    #expect(!smkReleaseShouldRetry(accepted: false, releaseMode: .bluetooth, usbMounted: true, usbSuspended: false))
+    #expect(!smkReleaseShouldRetry(accepted: true, releaseMode: .wired, usbMounted: true, usbSuspended: false))
+}
+
+@Test func releaseIsNotAskedForAgainOnceCleared() {
+    // Once the loop clears lastSentReport (release accepted, or given up on),
+    // the next scan, still with the old lastSentMode, asks for nothing.
     #expect(smkReleaseTarget(lastSentReport: HIDReport(), lastSentMode: .wired, mode: .bluetooth) == nil)
 }

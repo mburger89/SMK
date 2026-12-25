@@ -460,15 +460,21 @@ func app_main_swift() {
         // recorded as sent, and the next scan offers the then-current report
         // again instead of silently losing the transition.
         #if SMK_AUTO_CONNECTION
-        // Release held keys on the transport being left. Best effort, once: an unplugged USB
-        // endpoint never becomes ready (and that host is gone), so the result is ignored.
+        var releasePending = false
+        // Release held keys on the transport being left. A live USB host that refuses is only
+        // busy, so retry next scan; an unplugged or suspended one may never accept, so give up.
         if let old = smkReleaseTarget(lastSentReport: lastSentReport, lastSentMode: lastSentMode,
                                       mode: currentMode) {
-            _ = router.send(HIDReport(), mode: old)
-            lastSentReport = HIDReport()
+            let accepted = router.send(HIDReport(), mode: old)
+            releasePending = smkReleaseShouldRetry(accepted: accepted, releaseMode: old,
+                                                   usbMounted: smkUsbMounted(),
+                                                   usbSuspended: smkUsbSuspended())
+            if !releasePending { lastSentReport = HIDReport() }
         }
+        #else
+        let releasePending = false
         #endif
-        if report != lastSentReport || currentMode != lastSentMode {
+        if !releasePending && (report != lastSentReport || currentMode != lastSentMode) {
             if router.send(report, mode: currentMode) {
                 lastSentReport = report
                 lastSentMode = currentMode
