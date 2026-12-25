@@ -25,12 +25,10 @@
 // the real same-module Swift definitions (Swift's own top-level function
 // takes precedence with no build error, rather than failing loudly).
 
-// BLE HID — real on Pico W / smk_kbd_rp2040, no-op stub on plain
-// Pico/Pico 2: now plain Swift for every RP2040 board
-// (ports/rp2040/BleHidPicoW.swift for plain Pico/Pico W/Pico 2/Pico 2 W,
-// see that file's own #if SMK_ENABLE_BLE split; ports/rp2040/
-// BleHidKbdUart.swift for smk_kbd_rp2040's own CYW43439-over-UART
-// transport). No C prototypes needed here for
+// BLE HID — real on the CYW43 boards (Pico W, Pico 2 W, smk_kbd_rp2040),
+// absent on plain Pico/Pico 2: plain Swift for every RP2040 board
+// (ports/rp2040/BleHidPicoW.swift, see that file's own #if SMK_ENABLE_BLE
+// split). No C prototypes needed here for
 // init_ble_hid/send_keyboard_report on any RP2040 board: they are called
 // same-module from makeBleTransport()/BleHidTransport
 // (ports/common/BleHidGatt.swift), never from Main.swift.

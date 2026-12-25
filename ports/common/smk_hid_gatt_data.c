@@ -13,7 +13,7 @@
 // bind the array directly via `@_extern(c, "profile_data")`, which links on
 // RP2040 and fails on nrf52840/stm32wb; calling this accessor instead works
 // identically against both. Compiled into every BTstack BLE build:
-// pico_w/pico2_w and smk_kbd_rp2040 (ports/rp2040/CMakeLists.txt),
+// pico_w/pico2_w and smk_kbd_rp2040 (the CYW43 boards, ports/rp2040/CMakeLists.txt),
 // nrf52840, and stm32wb.
 #include <stdint.h>
 #include "smk_hid.h"

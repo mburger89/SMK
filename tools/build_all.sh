@@ -66,7 +66,7 @@ build_one() {
         # git-ignored root ./sdkconfig, which would make sdkconfig.defaults edits inert.
         idf.py -B "$d" -DIDF_TARGET=esp32c6 -DSDKCONFIG="$PWD/$d/sdkconfig" build ) >"$d.log" 2>&1 ;;
     pico|pico_w|pico2|pico2_w|smk_kbd_rp2040)
-      local pb=$t; [ "$t" = smk_kbd_rp2040 ] && pb=pico
+      local pb=$t; [ "$t" = smk_kbd_rp2040 ] && pb=pico_w
       { cmake -G Ninja -S ports/rp2040 -B "$d" -DPICO_BOARD=$pb -DSMK_TARGET_BOARD=$t "${GCC[@]}" && ninja -C "$d"; } >"$d.log" 2>&1 ;;
     nrf52840dk|feather_nrf52840)
       { cmake -G Ninja -S ports/nrf52840 -B "$d" -DSMK_TARGET_BOARD=$t && ninja -C "$d"; } >"$d.log" 2>&1 ;;
@@ -197,8 +197,8 @@ for i in "${!TARGETS[@]}"; do
 done
 
 # RP2040-family BLE bond persistence (design F2): the three BLE boards link le_device_db_tlv.c, which
-# dereferences its TLV unconditionally, so each must link a TLV setup (pico_w/pico2_w via pico-sdk's
-# btstack_cyw43_init, smk_kbd_rp2040 via platform/smk_bond_tlv.c) and the pico-sdk flash bank under it.
+# dereferences its TLV unconditionally, so each must link a TLV setup (pico_w, pico2_w and
+# smk_kbd_rp2040 all via pico-sdk's btstack_cyw43_init) and the pico-sdk flash bank under it.
 # The bank placement itself (directly below the keymap sector) is pinned by
 # _Static_asserts in ports/rp2040/platform/smk_bond_tlv.c. Plain pico/pico2 have no BLE: none of it may link.
 for i in "${!TARGETS[@]}"; do
@@ -216,6 +216,25 @@ for i in "${!TARGETS[@]}"; do
         if grep -q " T $sym\$" <<<"$syms"; then echo "PASS bonds $t $sym linked"
         else echo "FAIL bonds $t $sym missing (bonds not persistent, or NULL TLV dereference)"; fail=1; fi
       done ;;
+  esac
+done
+
+# The CYW43 radio path: every CYW43 board brings its radio up through pico-sdk's cyw43_arch_init.
+# smk_kbd_rp2040 (Rev B, RM2 module) must also carry nothing of the removed Rev A UART radio (H4
+# transport, Broadcom chipset driver, PatchRAM).
+for i in "${!TARGETS[@]}"; do
+  t=${TARGETS[$i]}
+  case $t in pico_w|pico2_w|smk_kbd_rp2040) ;; *) continue ;; esac
+  [ "${FLASH[$i]}" = FAIL ] && continue
+  # nm output into a variable, not a pipe (see the store block above).
+  syms=$("$(tool_of "$t" nm)" "$(elf_of "$t")")
+  if grep -q ' T cyw43_arch_init$' <<<"$syms"; then echo "PASS radio $t cyw43_arch_init linked"
+  else echo "FAIL radio $t cyw43_arch_init missing (no CYW43 radio bring-up)"; fail=1; fi
+  case $t in
+    smk_kbd_rp2040)
+      if grep -q 'hci_transport_h4_instance\|btstack_chipset_bcm_instance\|brcm_patchram_buf' <<<"$syms"; then
+        echo "FAIL radio $t links the Rev A UART radio (H4 / chipset_bcm / PatchRAM)"; fail=1
+      else echo "PASS radio $t no UART H4/PatchRAM symbols"; fi ;;
   esac
 done
 
