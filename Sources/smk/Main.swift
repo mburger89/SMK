@@ -230,6 +230,11 @@ func app_main_swift() {
     // if/else, not a ternary of literals: a ternary becomes a String and links String.utf8CString.
     if currentMode == .wired { kb_log("Default connection mode: WIRED") }
     else { kb_log("Default connection mode: BLUETOOTH") }
+    #if SMK_AUTO_CONNECTION
+    var auto = AutoConnection()
+    currentMode = auto.mode(usbMounted: smkUsbMounted(), usbSuspended: smkUsbSuspended())
+    kb_log("Connection mode: AUTOMATIC")
+    #endif
 
     // Factory-reset escape hatch: hold the key at row 0 / col 0 during boot
     // to erase the stored keymap and fall back to the compiled default.
@@ -363,6 +368,15 @@ func app_main_swift() {
         smkLatencyStats.observeScan(raw: rawScan, clean: cleanScan, nowUs: t0)
         #endif
 
+        #if SMK_AUTO_CONNECTION
+        let autoMode = auto.mode(usbMounted: smkUsbMounted(), usbSuspended: smkUsbSuspended())
+        if autoMode != currentMode {
+            currentMode = autoMode
+            if currentMode == .wired { kb_log("Connection switched to: WIRED") }
+            else { kb_log("Connection switched to: BLUETOOTH") }
+        }
+        #endif
+
         let result = processKeyEvents(
             cleanScan: cleanScan,
             lastScan: lastScan,
@@ -427,6 +441,12 @@ func app_main_swift() {
                 kb_log("toggle_conn ignored: this board has no wired HID bridge")
             }
         }
+        #if SMK_AUTO_CONNECTION
+        // processKeyEvents has already flipped currentMode: hold that choice.
+        if result.connectionEvents.contains(where: { $0 != .ignored }) {
+            auto.pin(currentMode)
+        }
+        #endif
 
         // Send only when the report actually changed (or the transport mode
         // did) — HID hosts only need deltas. The previous unconditional
@@ -439,6 +459,15 @@ func app_main_swift() {
         // a 1 ms scan with a 1 ms endpoint interval). Then nothing is
         // recorded as sent, and the next scan offers the then-current report
         // again instead of silently losing the transition.
+        #if SMK_AUTO_CONNECTION
+        // Release held keys on the transport being left. Best effort, once: an unplugged USB
+        // endpoint never becomes ready (and that host is gone), so the result is ignored.
+        if let old = smkReleaseTarget(lastSentReport: lastSentReport, lastSentMode: lastSentMode,
+                                      mode: currentMode) {
+            _ = router.send(HIDReport(), mode: old)
+            lastSentReport = HIDReport()
+        }
+        #endif
         if report != lastSentReport || currentMode != lastSentMode {
             if router.send(report, mode: currentMode) {
                 lastSentReport = report

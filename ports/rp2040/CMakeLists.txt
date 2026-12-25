@@ -181,6 +181,8 @@ if(SMK_IS_RM2_BOARD)
     list(APPEND SHARED_SWIFT_SRCS
         "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/smk/RGBLighting.swift"
         "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/LEDChainMapping.swift"
+        # Automatic USB/Bluetooth selection: RM2 boards only (SMK_AUTO_CONNECTION).
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../Sources/SMKCore/AutoConnection.swift"
         "${CMAKE_CURRENT_SOURCE_DIR}/LedStripDriverPIO.swift"
     )
     list(APPEND PLATFORM_C_SRCS
@@ -450,7 +452,7 @@ if(SMK_BLE_FAST_CONN_PARAMS)
     set(_smk_swift_defs "${_smk_swift_defs} -DSMK_BLE_FAST_CONN_PARAMS")
 endif()
 if(SMK_IS_RM2_BOARD)
-    set(_smk_swift_defs "${_smk_swift_defs} -D${SMK_RM2_BOARD_DEFINE} -DSMK_RGB_AVAILABLE")
+    set(_smk_swift_defs "${_smk_swift_defs} -D${SMK_RM2_BOARD_DEFINE} -DSMK_RGB_AVAILABLE -DSMK_AUTO_CONNECTION")
 endif()
 # Mirrors the C-side target_compile_definitions(smk_rp2040 PRIVATE
 # SMK_ENABLE_BLE) set above for the CYW43 boards — BleHidPicoW.swift's own
