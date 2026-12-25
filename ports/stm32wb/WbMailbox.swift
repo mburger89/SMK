@@ -302,11 +302,14 @@ private func wbRecordFault() {
     if queueFault.read().value == 0 { queueFault.write { $0.value = 1 } }
 }
 
-private var wbBuffers: WbBufferMap {
-    WbBufferMap(
+/// WbBufferMap over the mailbox buffers, in one out-of-line copy: is `node` a
+/// BLE queue node (`ble`), or a releasable buffer?
+@inline(never) private func wbIsNode(_ node: UInt, ble: Bool) -> Bool {
+    let buffers = WbBufferMap(
         pool: wbAddress(&wbEventPool), poolSize: UInt(WbLayout.eventPoolSize),
         bleSpare: wbAddress(&wbBleSpareEvent), systemSpare: wbAddress(&wbSystemSpareEvent),
         bleCommand: wbAddress(&wbBleCommand), commandStatus: wbAddress(&wbCommandStatus))
+    return ble ? buffers.isBleNode(node) : buffers.isReleasable(node)
 }
 
 private func wbBuffer(_ address: UInt, _ count: Int) -> UnsafeMutableRawBufferPointer {
@@ -368,9 +371,7 @@ enum WbMailbox {
         wbClear(&wbLldTestsTable, WbLayout.lldTestsTableSize)
         wbClear(&wbBleLldTable, WbLayout.bleLldTableSize)
         wbClear(&wbBleEventQueue, WbLayout.queueNodeSize)
-        wbClear(&wbSystemEventQueue, WbLayout.queueNodeSize)
         wbClear(&wbFreeQueue, WbLayout.queueNodeSize)
-        wbClear(&wbTracesQueue, WbLayout.queueNodeSize)
         wbClear(&wbBleCommand, WbLayout.commandBufferSize)
         wbClear(&wbCommandStatus, WbLayout.commandStatusBufferSize)
         wbClear(&wbEventPool, WbLayout.eventPoolSize)
@@ -508,7 +509,7 @@ enum WbMailbox {
     }
 
     /// False from sendAcl() until CPU2 has acknowledged the packet.
-    static var aclCanSend: Bool {
+    @inline(__always) static var aclCanSend: Bool {
         if aclPending.read().value != 0 { return false }
         wbDmb()
         return true
@@ -549,11 +550,10 @@ enum WbMailbox {
     /// here once. By address: the command and command status buffers are kept,
     /// pool and spare buffers go back. False for any other address, which is
     /// recorded as a fault and not released.
-    static func releaseEvent(_ packet: UnsafeMutableRawPointer) -> Bool {
+    @inline(never) static func releaseEvent(_ packet: UnsafeMutableRawPointer) -> Bool {
         let node = UInt(bitPattern: packet)
-        let buffers = wbBuffers
-        guard buffers.isReleasable(node) else {
-            if buffers.isBleNode(node) { return true }
+        guard wbIsNode(node, ble: false) else {
+            if wbIsNode(node, ble: true) { return true }
             wbRecordFault()
             return false
         }
@@ -588,7 +588,7 @@ enum WbMailbox {
         buffer[WbLayout.commandPacketOpcodeOffset] = UInt8(truncatingIfNeeded: opcode)
         buffer[WbLayout.commandPacketOpcodeOffset + 1] = UInt8(truncatingIfNeeded: opcode >> 8)
         buffer[WbLayout.commandPacketLengthOffset] = UInt8(truncatingIfNeeded: payload.count)
-        for i in 0..<payload.count { buffer[WbLayout.commandPacketParametersOffset + i] = payload[i] }
+        UnsafeMutableRawBufferPointer(rebasing: buffer[WbLayout.commandPacketParametersOffset...]).copyMemory(from: payload)
 
         let again = smk_irq_disable_save()
         setFlag(chSystem)
@@ -608,11 +608,13 @@ enum WbMailbox {
         wbDmb()
         let buffer = UnsafeRawBufferPointer(
             wbBuffer(wbAddress(&wbSystemCommand), WbLayout.systemCommandBufferSize))
-        for offset in stride(from: 0, through: WbLayout.packetHeaderSize, by: WbLayout.packetHeaderSize) {
+        var offset = 0
+        while offset <= WbLayout.packetHeaderSize {
             if let response = wbParseCommandComplete(UnsafeRawBufferPointer(rebasing: buffer[offset...])),
                response.opcode == wbPostedOpcode {
                 return response
             }
+            offset &+= WbLayout.packetHeaderSize
         }
         return (opcode: wbPostedOpcode, status: 0xFF)
     }
@@ -638,11 +640,10 @@ struct WbHardwareSystemPort: WbSystemPort {
 /// nodes, all in mailbox buffers: the rest stays and a fault is recorded.
 private func wbDrain(_ head: UInt, into local: WbQueue<WbVolatileMemory>, channel: UInt32) {
     wbDmb()
-    let buffers = wbBuffers
-    let isSystem = channel == chSystem
-    let complete = wbQueue(head).splice(into: local, limit: 16) {
-        isSystem ? buffers.isReleasable($0) : buffers.isBleNode($0)
-    }
+    let ble = channel == chBle
+    // There are only about ten distinct buffers, so more than 16 nodes means a
+    // cycle.
+    let complete = wbQueue(head).splice(into: local, limit: 16) { wbIsNode($0, ble: ble) }
     if !complete { wbRecordFault() }
     wbDmb()
     ipcc.c1scr.write { $0.value = rxBit(channel) }

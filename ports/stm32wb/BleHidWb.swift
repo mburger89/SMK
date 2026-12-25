@@ -70,27 +70,18 @@ func smk_wb_cpu2_ready() -> Int32 {
 
 // --- Events made here --------------------------------------------------------
 
-private func wbEmit<let count: Int>(_ event: InlineArray<count, UInt8>) {
-    var event = event
+// One out-of-line maker for the three events: code, parameter length (0 or 1),
+// and for the hardware error the code 0x01.
+@inline(never) private func wbEmit(_ code: UInt8, _ parameterLength: UInt8) {
+    var event: InlineArray<3, UInt8> = [code, parameterLength, 0x01]
     withUnsafeMutableBytes(of: &event) { bytes in
-        wbPacketHandler?(hciEventPacket, bytes.baseAddress!.assumingMemoryBound(to: UInt8.self), UInt16(bytes.count))
+        wbPacketHandler?(hciEventPacket, bytes.baseAddress!.assumingMemoryBound(to: UInt8.self), 2 &+ UInt16(parameterLength))
     }
 }
 
-private func wbEmitHardwareError() {
-    let event: InlineArray<3, UInt8> = [hciEventHardwareError, 1, 0x01]
-    wbEmit(event)
-}
-
-private func wbEmitPacketSent() {
-    let event: InlineArray<2, UInt8> = [hciEventTransportPacketSent, 0]
-    wbEmit(event)
-}
-
-private func wbEmitTransportReady() {
-    let event: InlineArray<2, UInt8> = [hciEventTransportReady, 0]
-    wbEmit(event)
-}
+private func wbEmitHardwareError() { wbEmit(hciEventHardwareError, 1) }
+private func wbEmitPacketSent() { wbEmit(hciEventTransportPacketSent, 0) }
+private func wbEmitTransportReady() { wbEmit(hciEventTransportReady, 0) }
 
 // --- hci_transport_t ---------------------------------------------------------
 
@@ -160,8 +151,13 @@ private func wbTransportSendPacket(_ packetType: UInt8, _ packet: UnsafeMutableP
     return -1
 }
 
+// "stm32wb-ipcc" + NUL. BTstack keeps the pointer.
+nonisolated(unsafe) private var wbTransportName: InlineArray<13, UInt8> = [
+    0x73, 0x74, 0x6D, 0x33, 0x32, 0x77, 0x62, 0x2D, 0x69, 0x70, 0x63, 0x63, 0x00,
+]
+
 nonisolated(unsafe) private var wbTransport = HciTransportVtable(
-    name: nil, // permanent copy installed by init_ble_hid (see below)
+    name: nil, // set by init_ble_hid (see below)
     initFn: wbTransportInit,
     open: wbTransportOpen,
     close: wbTransportClose,
@@ -288,11 +284,9 @@ func initBleHidWb() {
     // Before sm_init, so le_device_db finds the TLV. CPU2 is still in reset.
     smk_bond_storage_init()
 
-    // "stm32wb-ipcc" + NUL. BTstack keeps the pointer: a permanent copy.
-    let name: InlineArray<13, UInt8> = [0x73, 0x74, 0x6D, 0x33, 0x32, 0x77, 0x62, 0x2D, 0x69, 0x70, 0x63, 0x63, 0x00]
-    let nameStorage = UnsafeMutableBufferPointer<UInt8>.allocate(capacity: name.count)
-    for i in name.indices { nameStorage[i] = name[i] }
-    wbTransport.name = UnsafeRawPointer(nameStorage.baseAddress!).assumingMemoryBound(to: CChar.self)
+    wbTransport.name = withUnsafePointer(to: &wbTransportName) {
+        UnsafeRawPointer($0).assumingMemoryBound(to: CChar.self)
+    }
 
     withUnsafePointer(to: &wbTransport) { hci_init(UnsafeRawPointer($0), nil) }
 

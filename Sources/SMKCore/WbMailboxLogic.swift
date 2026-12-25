@@ -85,7 +85,7 @@ struct WbQueue<M: WbWordMemory> {
             setPrev(after, head)
             setNext(head, after)
             other.insertTail(node)
-            moved += 1
+            moved &+= 1
         }
     }
 }
