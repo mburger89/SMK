@@ -361,9 +361,9 @@ target_sources(smk_nrf52840 PRIVATE platform/sdc_hci_dispatch.c)
 # ---------------------------------------------------------------------------
 # Task 7: SDC init + hci_transport_t + BTstack HID-over-GATT — wires the
 # dispatcher above into a real init_ble_hid()/send_keyboard_report() pair.
-# See platform/ble_hid_sdc.c's header comment for the transport shape; this
-# is a near-verbatim adaptation of ports/rp2040/platform/ble_hid_kbd_uart.c
-# with the CYW43439/UART transport bring-up replaced by SDC bring-up.
+# See BleHidSdc.swift's header comment for the transport shape; the
+# HID-over-GATT half is ports/common/BleHidGatt.swift, shared with the other
+# BTstack ports.
 # ---------------------------------------------------------------------------
 
 # Generate smk_hid.h from smk_hid.gatt (same GATT profile as the RP2040 BLE

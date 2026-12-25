@@ -1,7 +1,7 @@
 <!-- TITLE: RP2040 / RP2350 -->
-<!-- DESCRIPTION: Build and flash SMK for Pico, Pico W, Pico 2, Pico 2 W, and smk_kbd_rp2040 — USB HID, BLE on W variants. -->
+<!-- DESCRIPTION: Build and flash SMK for Pico, Pico W, Pico 2, Pico 2 W, smk_kbd_rp2040, and ortho60_rp2040 — USB HID, BLE on W variants and RM2 boards. -->
 <h1>RP2040 / RP2350</h1>
-<p class="lede">Covers the Raspberry Pi <strong>Pico</strong> (USB HID), <strong>Pico W</strong> (USB HID + BLE scaffolded), their RP2350-based successors <strong>Pico 2</strong> / <strong>Pico 2 W</strong> (build-only, not yet hardware-verified), and the chip-down <strong>smk_kbd_rp2040</strong> board (RP2040 + CYW43439 — USB HID + per-key RGB working, BLE not yet hardware-confirmed). One shared codebase, only the hardware platform layer differs per board.</p>
+<p class="lede">Covers the Raspberry Pi <strong>Pico</strong> (USB HID), <strong>Pico W</strong> (USB HID + BLE scaffolded), their RP2350-based successors <strong>Pico 2</strong> / <strong>Pico 2 W</strong> (build-only, not yet hardware-verified), and the chip-down <strong>smk_kbd_rp2040</strong> and <strong>ortho60_rp2040</strong> boards (RP2040 + Raspberry Pi Radio Module 2 — USB HID, BLE and per-key RGB, build-only). One shared codebase, only the hardware platform layer differs per board.</p>
 
 <h2>Prerequisites</h2>
 <ul>
@@ -19,7 +19,8 @@
 ./build_rp2040.sh pico_w    # Pico W — USB HID + BLE (scaffolded)
 ./build_rp2040.sh pico2     # Pico 2 — USB HID only
 ./build_rp2040.sh pico2_w   # Pico 2 W — USB HID + BLE
-./build_rp2040.sh smk_kbd_rp2040   # custom PCB — USB HID + RGB + BLE-over-UART
+./build_rp2040.sh smk_kbd_rp2040   # custom PCB — USB HID + RGB + BLE via RM2
+./build_rp2040.sh ortho60_rp2040   # 5x12 ortholinear PCB — USB HID + RGB + BLE via RM2
 </code></pre>
 <p>Produces <code>build_rp2040_&lt;board&gt;/smk_rp2040.uf2</code>. Flash by holding <strong>BOOTSEL</strong>, connecting USB, then:</p>
 <pre><code>picotool load -f build_rp2040_pico/smk_rp2040.uf2</code></pre>

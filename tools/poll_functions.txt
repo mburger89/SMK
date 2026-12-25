@@ -16,7 +16,7 @@
 #                            delay in KeyMatrix.scan.
 #
 # Names are the ELF symbol names exactly as `nm` prints them.
-# KeyMatrix.scan must call smkSettleDelay (all 11 targets):
+# KeyMatrix.scan must call smkSettleDelay (all 12 targets):
 esp32c6:$e9smk_swift9KeyMatrixV4scanAA0C6BitsetVyF>$e9smk_swift0A11SettleDelayyyF
 feather_nrf52840:$e9smk_swift9KeyMatrixV4scanAA0C6BitsetVyF>$e9smk_swift0A11SettleDelayyyF
 nrf52840dk:$e9smk_swift9KeyMatrixV4scanAA0C6BitsetVyF>$e9smk_swift0A11SettleDelayyyF
